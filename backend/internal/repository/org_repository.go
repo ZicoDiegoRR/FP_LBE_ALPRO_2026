@@ -155,7 +155,31 @@ func (r *OrgRepository) GetEquipmentByID(id uint) (*model.Equipment, error) {
 	var eq model.Equipment
 	err := r.db.First(&eq, id).Error
 	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	return &eq, nil
+}
+
+func (r *OrgRepository) UpdateEquipment(eq *model.Equipment) error {
+	return r.db.Save(eq).Error
+}
+
+func (r *OrgRepository) DeleteEquipment(id uint) error {
+	return r.db.Delete(&model.Equipment{}, id).Error
+}
+
+func (r *OrgRepository) HasActiveLoansForEquipment(equipmentID uint) (bool, error) {
+	var count int64
+	err := r.db.Model(&model.Loan{}).
+		Where("equipment_id = ? AND status IN ?", equipmentID, []string{
+			model.LoanStatusPending,
+			model.LoanStatusApproved,
+			model.LoanStatusBorrowed,
+			model.LoanStatusReturnRequested,
+		}).
+		Count(&count).Error
+	return count > 0, err
 }

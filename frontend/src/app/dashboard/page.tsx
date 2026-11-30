@@ -55,6 +55,9 @@ export default function DashboardPage() {
   const [newEqCategory, setNewEqCategory] = useState('Umum');
   const [newEqQuantity, setNewEqQuantity] = useState(1);
   const [newEqDesc, setNewEqDesc] = useState('');
+  const [editingEqId, setEditingEqId] = useState<number | null>(null);
+  const [editEqName, setEditEqName] = useState('');
+  const [editEqQty, setEditEqQty] = useState(1);
 
   // State Khusus PEMINJAM (USER)
   const [membership, setMembership] = useState<any>(null);
@@ -206,6 +209,42 @@ export default function DashboardPage() {
       setNewEqCategory('Umum');
       setNewEqQuantity(1);
       setNewEqDesc('');
+      loadDashboardData();
+    } catch (err: any) {
+      setMsg({ type: 'error', text: err.message });
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleUpdateEquipment = async (eqId: number) => {
+    setActionLoading(true);
+    setMsg(null);
+    try {
+      await apiRequest(`/admin/org/equipments/${eqId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: editEqName.trim(),
+          total_quantity: Number(editEqQty),
+        }),
+      });
+      setMsg({ type: 'success', text: 'Stok dan data barang berhasil diperbarui!' });
+      setEditingEqId(null);
+      loadDashboardData();
+    } catch (err: any) {
+      setMsg({ type: 'error', text: err.message });
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleDeleteEquipment = async (eqId: number, eqName: string) => {
+    if (!window.confirm(`Hapus barang "${eqName}" dari inventaris?`)) return;
+    setActionLoading(true);
+    setMsg(null);
+    try {
+      await apiRequest(`/admin/org/equipments/${eqId}`, { method: 'DELETE' });
+      setMsg({ type: 'success', text: 'Barang berhasil dihapus dari inventaris!' });
       loadDashboardData();
     } catch (err: any) {
       setMsg({ type: 'error', text: err.message });
@@ -620,15 +659,73 @@ export default function DashboardPage() {
                           <input type="text" value={newEqDesc} onChange={(e) => setNewEqDesc(e.target.value)} placeholder="Deskripsi Alat" className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded" />
                           <button type="submit" disabled={actionLoading} className="w-full py-1.5 bg-purple-600 text-white rounded font-bold">Tambah Alat</button>
                         </form>
-                        <div className="divide-y divide-slate-100 max-h-48 overflow-y-auto">
+                        <div className="divide-y divide-slate-100 max-h-56 overflow-y-auto">
                           {equipments.map((eq) => (
-                            <div key={eq.id} className="py-2 flex justify-between items-center text-xs">
-                              <div>
-                                <span className="font-mono text-[10px] text-slate-400 mr-2">{eq.code}</span>
-                                <span className="font-medium text-slate-900">{eq.name}</span>
-                                <span className="text-slate-500 ml-2">({eq.available_quantity}/{eq.total_quantity})</span>
-                              </div>
-                              <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded text-[10px] font-bold">{eq.status}</span>
+                            <div key={eq.id} className="py-2 flex flex-col gap-2 text-xs">
+                              {editingEqId === eq.id ? (
+                                <div className="flex flex-wrap items-center gap-2 bg-slate-50 p-2 rounded-lg border border-slate-200">
+                                  <input
+                                    type="text"
+                                    value={editEqName}
+                                    onChange={(e) => setEditEqName(e.target.value)}
+                                    className="flex-1 min-w-[120px] px-2 py-1 bg-white border border-slate-300 rounded text-xs"
+                                    placeholder="Nama alat"
+                                  />
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={editEqQty}
+                                    onChange={(e) => setEditEqQty(Number(e.target.value))}
+                                    className="w-20 px-2 py-1 bg-white border border-slate-300 rounded text-xs"
+                                    placeholder="Stok"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={actionLoading}
+                                    onClick={() => handleUpdateEquipment(eq.id)}
+                                    className="px-2.5 py-1 bg-emerald-600 text-white rounded font-bold"
+                                  >
+                                    Simpan
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingEqId(null)}
+                                    className="px-2 py-1 bg-slate-200 text-slate-700 rounded font-semibold"
+                                  >
+                                    Batal
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="flex justify-between items-center gap-2">
+                                  <div>
+                                    <span className="font-mono text-[10px] text-slate-400 mr-2">{eq.code}</span>
+                                    <span className="font-medium text-slate-900">{eq.name}</span>
+                                    <span className="text-slate-500 ml-2">({eq.available_quantity}/{eq.total_quantity})</span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded text-[10px] font-bold">{eq.status}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingEqId(eq.id);
+                                        setEditEqName(eq.name);
+                                        setEditEqQty(eq.total_quantity);
+                                      }}
+                                      className="px-2 py-0.5 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded text-[10px] font-bold"
+                                    >
+                                      Edit Stok
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={actionLoading}
+                                      onClick={() => handleDeleteEquipment(eq.id, eq.name)}
+                                      className="px-2 py-0.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded text-[10px] font-bold"
+                                    >
+                                      Hapus
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
                             </div>
                           ))}
                         </div>

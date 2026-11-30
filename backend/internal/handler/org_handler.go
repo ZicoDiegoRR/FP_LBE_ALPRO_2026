@@ -384,3 +384,135 @@ func (h *OrgHandler) GetEquipments(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{"equipments": equipments})
 }
+
+// UpdateEquipment (Admin) memperbarui stok dan informasi alat inventaris milik organisasinya
+func (h *OrgHandler) UpdateEquipment(c *gin.Context) {
+	adminID := c.MustGet("user_id").(uint)
+	adminOrg, err := h.orgRepo.GetOrgByOwnerID(adminID)
+	if err != nil || adminOrg == nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Akses ditolak: Anda tidak memiliki organisasi"})
+		return
+	}
+
+	eqID, err := strconv.ParseUint(c.Param("id"), 10, 32)
+	if err != nil || eqID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ID barang tidak valid"})
+		return
+	}
+
+	eq, err := h.orgRepo.GetEquipmentByID(uint(eqID))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal mengambil data barang"})
+		return
+	}
+	if eq == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Barang tidak ditemukan"})
+		return
+	}
+	if eq.OrganizationID != adminOrg.ID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Akses ditolak: barang bukan milik organisasi Anda"})
+		return
+	}
+
+	var input struct {
+		Name          *string `json:"name"`
+		Category      *string `json:"category"`
+		Description   *string `json:"description"`
+		TotalQuantity *int    `json:"total_quantity"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Format data pembaruan barang tidak valid"})
+		return
+	}
+
+	if input.TotalQuantity != nil {
+		if *input.TotalQuantity < 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Total stok tidak boleh negatif"})
+			return
+		}
+		borrowedCount := eq.TotalQuantity - eq.AvailableQuantity
+		if borrowedCount < 0 {
+			borrowedCount = 0
+		}
+		if *input.TotalQuantity < borrowedCount {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error": "Total stok tidak boleh lebih kecil dari jumlah barang yang sedang dipinjam",
+			})
+			return
+		}
+		eq.TotalQuantity = *input.TotalQuantity
+		eq.AvailableQuantity = *input.TotalQuantity - borrowedCount
+		if eq.AvailableQuantity == 0 {
+			eq.Status = "BORROWED"
+		} else {
+			eq.Status = "AVAILABLE"
+		}
+	}
+
+	if input.Name != nil && strings.TrimSpace(*input.Name) != "" {
+		eq.Name = strings.TrimSpace(*input.Name)
+	}
+	if input.Category != nil && strings.TrimSpace(*input.Category) != "" {
+		eq.Category = strings.TrimSpace(*input.Category)
+	}
+	if input.Description != nil {
+		eq.Description = *input.Description
+	}
+
+	if err := h.orgRepo.UpdateEquipment(eq); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal memperbarui data barang"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message":   "Inventaris barang berhasil diperbarui!",
+		"equipment": eq,
+	})
+}
+
+// DeleteEquipment (Admin) menghapus barang inventaris jika tidak sedang dalam peminjaman aktif
+func (h *OrgHandler) DeleteEquipment(c *gin.Context) {
+	adminID := c.MustGet("user_id").(uint)
+	adminOrg, err := h.orgRepo.GetOrgByOwnerID(adminID)
+	if err != nil || adminOrg == nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Akses ditolak: Anda tidak memiliki organisasi"})
+		return
+	}
+
+	eqID, err := strconv.ParseUint(c.Param("id"), 10, 32)
+	if err != nil || eqID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ID barang tidak valid"})
+		return
+	}
+
+	eq, err := h.orgRepo.GetEquipmentByID(uint(eqID))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal memeriksa data barang"})
+		return
+	}
+	if eq == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Barang tidak ditemukan"})
+		return
+	}
+	if eq.OrganizationID != adminOrg.ID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Akses ditolak: barang bukan milik organisasi Anda"})
+		return
+	}
+
+	hasActive, err := h.orgRepo.HasActiveLoansForEquipment(eq.ID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal memeriksa status peminjaman barang"})
+		return
+	}
+	if hasActive || eq.AvailableQuantity < eq.TotalQuantity {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Barang tidak dapat dihapus karena masih memiliki peminjaman aktif"})
+		return
+	}
+
+	if err := h.orgRepo.DeleteEquipment(eq.ID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal menghapus barang inventaris"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "Barang inventaris berhasil dihapus!"})
+}

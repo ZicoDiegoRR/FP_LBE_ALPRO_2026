@@ -86,6 +86,8 @@ func main() {
 				adminOrgGroup.GET("/members", orgHandler.GetPendingMembers)
 				adminOrgGroup.PATCH("/members/:id", orgHandler.VerifyMember)
 				adminOrgGroup.POST("/equipments", orgHandler.AddEquipment)
+				adminOrgGroup.PATCH("/equipments/:id", orgHandler.UpdateEquipment)
+				adminOrgGroup.DELETE("/equipments/:id", orgHandler.DeleteEquipment)
 				adminOrgGroup.GET("/loans", loanHandler.GetOrgLoans)
 				adminOrgGroup.PATCH("/loans/:id/approve", loanHandler.ApproveLoan)
 				adminOrgGroup.PATCH("/loans/:id/reject", loanHandler.RejectLoan)
