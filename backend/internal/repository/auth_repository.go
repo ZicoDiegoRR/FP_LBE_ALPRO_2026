@@ -125,9 +125,9 @@ func (r *AuthRepository) GetProfileByUserID(ctx context.Context, userID int64) (
 }
 
 func (r *AuthRepository) UpdateProfilePhoto(ctx context.Context, userID int64, photoKey, photoMime string) (string, error) {
-	var oldKey string
+	var oldKey, fullName string
 	err := database.WithTx(ctx, r.db, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(ctx, `SELECT photo_key FROM profiles WHERE user_id = ?`, userID).Scan(&oldKey)
+		err := tx.QueryRowContext(ctx, `SELECT photo_key, full_name FROM profiles WHERE user_id = ?`, userID).Scan(&oldKey, &fullName)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -139,8 +139,18 @@ func (r *AuthRepository) UpdateProfilePhoto(ctx context.Context, userID int64, p
 			UPDATE profiles
 			SET photo_key = ?, photo_mime = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
 			WHERE user_id = ?`
-		_, err = tx.ExecContext(ctx, updateQ, photoKey, photoMime, userID)
-		return err
+		if _, err = tx.ExecContext(ctx, updateQ, photoKey, photoMime, userID); err != nil {
+			return err
+		}
+
+		if strings.TrimSpace(fullName) != "" && photoKey != "" {
+			_, err = tx.ExecContext(ctx, `
+				UPDATE users
+				SET is_profile_complete = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+				WHERE id = ?`, userID)
+			return err
+		}
+		return nil
 	})
 	return oldKey, err
 }
@@ -163,12 +173,19 @@ func (r *AuthRepository) UpsertProfileAndMarkComplete(ctx context.Context, p *mo
 			return err
 		}
 
+		var photoKey string
+		_ = tx.QueryRowContext(ctx, `SELECT photo_key FROM profiles WHERE user_id = ?`, p.UserID).Scan(&photoKey)
+		completeVal := 0
+		if strings.TrimSpace(p.FullName) != "" && photoKey != "" {
+			completeVal = 1
+		}
+
 		const updateUserQ = `
 			UPDATE users
-			SET is_profile_complete = 1,
+			SET is_profile_complete = ?,
 			    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
 			WHERE id = ?`
-		_, err := tx.ExecContext(ctx, updateUserQ, p.UserID)
+		_, err := tx.ExecContext(ctx, updateUserQ, completeVal, p.UserID)
 		return err
 	})
 }

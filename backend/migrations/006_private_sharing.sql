@@ -1,7 +1,6 @@
 -- Migrasi Manual: 006_private_sharing.sql
 PRAGMA foreign_keys = ON;
 
--- Pasangan kunci asimetris X25519 per pengguna (private key terenkripsi, tidak pernah plaintext)
 CREATE TABLE IF NOT EXISTS user_keypairs (
     user_id INTEGER PRIMARY KEY,
     public_key BLOB NOT NULL,
@@ -12,7 +11,6 @@ CREATE TABLE IF NOT EXISTS user_keypairs (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
--- Permintaan & persetujuan berbagi dokumen antar pengguna
 CREATE TABLE IF NOT EXISTS document_share_requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     document_id INTEGER NOT NULL,

@@ -5,6 +5,12 @@ import LoginPage from './pages/auth/LoginPage';
 import RegisterPage from './pages/auth/RegisterPage';
 import CompleteProfilePage from './pages/auth/CompleteProfilePage';
 import ProfilePage from './pages/ProfilePage';
+import VaultPage from './pages/VaultPage';
+import ShareRequestsPage from './pages/ShareRequestsPage';
+import SigningPage from './pages/SigningPage';
+import ProviderDashboardPage from './pages/provider/ProviderDashboardPage';
+import BorrowerDashboardPage from './pages/borrower/BorrowerDashboardPage';
+import BorrowerRoomDetailPage from './pages/borrower/BorrowerRoomDetailPage';
 
 function DashboardPlaceholder({ title, user, onLogout }) {
   return (
@@ -57,6 +63,51 @@ export default function App() {
           }
         />
         <Route
+          path="/vault"
+          element={
+            !user ? (
+              <Navigate to="/login" replace />
+            ) : !user.is_profile_complete ? (
+              <Navigate to="/complete-profile" replace />
+            ) : (
+              <>
+                <Navbar user={user} onLogout={logout} />
+                <VaultPage />
+              </>
+            )
+          }
+        />
+        <Route
+          path="/shares"
+          element={
+            !user ? (
+              <Navigate to="/login" replace />
+            ) : !user.is_profile_complete ? (
+              <Navigate to="/complete-profile" replace />
+            ) : (
+              <>
+                <Navbar user={user} onLogout={logout} />
+                <ShareRequestsPage />
+              </>
+            )
+          }
+        />
+        <Route
+          path="/signing"
+          element={
+            !user ? (
+              <Navigate to="/login" replace />
+            ) : !user.is_profile_complete ? (
+              <Navigate to="/complete-profile" replace />
+            ) : (
+              <>
+                <Navbar user={user} onLogout={logout} />
+                <SigningPage />
+              </>
+            )
+          }
+        />
+        <Route
           path="/provider/dashboard"
           element={
             !user ? (
@@ -66,7 +117,10 @@ export default function App() {
             ) : user.role !== 'provider' ? (
               <Navigate to="/borrower/dashboard" replace />
             ) : (
-              <DashboardPlaceholder title="Dashboard Penyedia PMO" user={user} onLogout={logout} />
+              <>
+                <Navbar user={user} onLogout={logout} />
+                <ProviderDashboardPage />
+              </>
             )
           }
         />
@@ -80,7 +134,27 @@ export default function App() {
             ) : user.role !== 'borrower' ? (
               <Navigate to="/provider/dashboard" replace />
             ) : (
-              <DashboardPlaceholder title="Dashboard Peminjam PMO" user={user} onLogout={logout} />
+              <>
+                <Navbar user={user} onLogout={logout} />
+                <BorrowerDashboardPage />
+              </>
+            )
+          }
+        />
+        <Route
+          path="/borrower/rooms/:roomId"
+          element={
+            !user ? (
+              <Navigate to="/login" replace />
+            ) : !user.is_profile_complete ? (
+              <Navigate to="/complete-profile" replace />
+            ) : user.role !== 'borrower' ? (
+              <Navigate to="/provider/dashboard" replace />
+            ) : (
+              <>
+                <Navbar user={user} onLogout={logout} />
+                <BorrowerRoomDetailPage />
+              </>
             )
           }
         />

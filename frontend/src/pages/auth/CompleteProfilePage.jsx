@@ -22,20 +22,22 @@ export default function CompleteProfilePage({ user, onProfileCompleted }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    if (!photoFile) {
+      setError('Foto profil wajib diunggah sebelum mengakses dashboard.');
+      return;
+    }
     setLoading(true);
     try {
       await apiRequest('/profile', {
         method: 'PUT',
         body: JSON.stringify(form),
       });
-      if (photoFile) {
-        const fd = new FormData();
-        fd.append('photo', photoFile);
-        await apiRequest('/profile/photo', {
-          method: 'POST',
-          body: fd,
-        });
-      }
+      const fd = new FormData();
+      fd.append('photo', photoFile);
+      await apiRequest('/profile/photo', {
+        method: 'POST',
+        body: fd,
+      });
       await onProfileCompleted();
       navigate(user?.role === 'provider' ? '/provider/dashboard' : '/borrower/dashboard');
     } catch (err) {
@@ -99,11 +101,12 @@ export default function CompleteProfilePage({ user, onProfileCompleted }) {
           />
         </div>
         <div style={{ marginBottom: '0.75rem' }}>
-          <label>Foto Profil (Opsional, JPG/PNG maks. 2 MB)</label>
+          <label>Foto Profil * (JPG/PNG maks. 2 MB)</label>
           <input
             type="file"
             accept=".jpg,.jpeg,.png"
             onChange={(e) => setPhotoFile(e.target.files?.[0] || null)}
+            required
             style={{ width: '100%', padding: '0.25rem 0' }}
           />
         </div>

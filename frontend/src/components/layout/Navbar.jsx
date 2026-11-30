@@ -18,6 +18,9 @@ export default function Navbar({ user, onLogout }) {
       <div style={{ display: 'flex', gap: '1.25rem', alignItems: 'center' }}>
         <strong>PMO</strong>
         <Link to={dashboardPath}>Dashboard</Link>
+        <Link to="/vault">Brankas Dokumen</Link>
+        <Link to="/shares">Berbagi Privat</Link>
+        <Link to="/signing">Tanda Tangan PDF</Link>
         <Link to="/profile">Profil</Link>
       </div>
       <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
