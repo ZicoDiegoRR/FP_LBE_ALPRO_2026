@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"pmo-backend/internal/config"
@@ -26,7 +27,7 @@ func NewAuthHandler(userRepo *repository.UserRepository, cfg *config.Config) *Au
 
 // RegisterInput mendefinisikan skema validasi request registrasi
 type RegisterInput struct {
-	Username string `json:"username" binding:"required,min=4,max=50,alphanum"`
+	Username string `json:"username" binding:"required,email,max=100"`
 	Password string `json:"password" binding:"required,min=8,max=100"`
 	Role     string `json:"role" binding:"omitempty,oneof=user admin"`
 }
@@ -58,14 +59,17 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
-	// 2. Cek apakah username sudah pernah terdaftar
+	// Normalisasi email agar case-insensitive
+	input.Username = strings.ToLower(strings.TrimSpace(input.Username))
+
+	// 2. Cek apakah email sudah pernah terdaftar
 	existingUser, err := h.userRepo.GetByUsername(input.Username)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal memeriksa ketersediaan username"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal memeriksa ketersediaan email"})
 		return
 	}
 	if existingUser != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": "Username sudah digunakan, silakan pilih username lain"})
+		c.JSON(http.StatusConflict, gin.H{"error": "Email sudah terdaftar, silakan gunakan email lain"})
 		return
 	}
 
@@ -110,11 +114,13 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	var input LoginInput
 
 	if err := c.ShouldBindJSON(&input); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Username dan password wajib diisi"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Email dan password wajib diisi"})
 		return
 	}
 
-	// 1. Ambil data pengguna dari database berdasarkan username
+	input.Username = strings.ToLower(strings.TrimSpace(input.Username))
+
+	// 1. Ambil data pengguna dari database berdasarkan email/username
 	user, err := h.userRepo.GetByUsername(input.Username)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Terjadi kesalahan internal server"})

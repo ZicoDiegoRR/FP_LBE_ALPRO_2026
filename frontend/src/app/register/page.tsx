@@ -99,23 +99,23 @@ export default function RegisterPage() {
           <form onSubmit={handleRegister} className="space-y-5">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-2">
-                Username
+                Email
               </label>
               <div className="relative">
                 <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400">
                   <User className="w-5 h-5" />
                 </span>
                 <input
-                  type="text"
+                  type="email"
                   required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="misal: mahasiswa1"
+                  placeholder="misal: mahasiswa1@its.ac.id"
                   className="w-full pl-11 pr-4 py-3 bg-white border border-slate-300 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent text-sm transition-all shadow-sm"
                 />
               </div>
               <span className="text-[11px] text-slate-500 mt-1.5 block">
-                Minimal 4 karakter alfanumerik
+                Gunakan alamat email aktif (maks. 100 karakter)
               </span>
             </div>
 
