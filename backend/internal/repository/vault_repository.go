@@ -47,6 +47,19 @@ func (r *VaultRepository) GetPublicKeyByUserID(userID uint) (string, error) {
 	return keyPair.PublicKeyPEM, nil
 }
 
+// GetPublicKeyInfoByUserID mengambil pasangan kunci publik beserta data User (username)
+func (r *VaultRepository) GetPublicKeyInfoByUserID(userID uint) (*model.UserKeyPair, error) {
+	var keyPair model.UserKeyPair
+	err := r.db.Preload("User").Where("user_id = ?", userID).First(&keyPair).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &keyPair, nil
+}
+
 // --- 2. VAULT FILES (BERKAS PRIBADI & TANDA TANGAN DIGITAL) ---
 
 // SaveFile menyimpan metadata berkas terenkripsi ke database
@@ -66,6 +79,19 @@ func (r *VaultRepository) GetFileByID(fileID uint) (*model.VaultFile, error) {
 	var file model.VaultFile
 	err := r.db.Preload("Owner").First(&file, fileID).Error
 	if err != nil {
+		return nil, err
+	}
+	return &file, nil
+}
+
+// GetFileByAccessCode mengambil data file spesifik berdasarkan AccessCode (mis. VLT-XXXXXX)
+func (r *VaultRepository) GetFileByAccessCode(accessCode string) (*model.VaultFile, error) {
+	var file model.VaultFile
+	err := r.db.Preload("Owner").Where("access_code = ?", accessCode).First(&file).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	return &file, nil
@@ -136,11 +162,34 @@ func (r *VaultRepository) LogActivity(userID uint, action, details string) error
 	return r.db.Create(&log).Error
 }
 
-// RevokeShareRequest mencabut hak akses berkas yang sebelumnya telah disetujui
+// GetApprovedShareRequest mengambil request berstatus APPROVED untuk pasangan file dan requester
+func (r *VaultRepository) GetApprovedShareRequest(fileID uint, requesterID uint) (*model.FileShareRequest, error) {
+	var req model.FileShareRequest
+	err := r.db.Where("file_id = ? AND requester_id = ? AND status = ?", fileID, requesterID, "APPROVED").First(&req).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &req, nil
+}
+
+// HasActiveShareRequest mengecek apakah sudah ada request PENDING atau APPROVED untuk file & requester yang sama
+func (r *VaultRepository) HasActiveShareRequest(fileID uint, requesterID uint) (bool, error) {
+	var count int64
+	err := r.db.Model(&model.FileShareRequest{}).
+		Where("file_id = ? AND requester_id = ? AND status IN ?", fileID, requesterID, []string{"PENDING", "APPROVED"}).
+		Count(&count).Error
+	return count > 0, err
+}
+
+// RevokeShareRequest mencabut hak akses berkas yang sebelumnya telah disetujui dan menghapus kunci terenkripsi bersama
 func (r *VaultRepository) RevokeShareRequest(requestID uint) error {
 	now := time.Now()
 	return r.db.Model(&model.FileShareRequest{}).Where("id = ?", requestID).Updates(map[string]interface{}{
-		"status":     "REVOKED",
-		"revoked_at": &now,
+		"status":                "REVOKED",
+		"encrypted_key_for_req": "",
+		"revoked_at":            &now,
 	}).Error
 }

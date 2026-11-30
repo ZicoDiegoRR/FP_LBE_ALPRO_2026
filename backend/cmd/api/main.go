@@ -39,6 +39,7 @@ func main() {
 	loanHandler := handler.NewLoanHandler(loanRepo, orgRepo, cryptoService, cfg)
 	vaultHandler := handler.NewVaultHandler(vaultRepo, cryptoService, cfg)
 	vaultPDFHandler := handler.NewVaultPDFHandler(vaultRepo, cryptoService, cfg)
+	vaultShareHandler := handler.NewVaultShareHandler(vaultRepo, cfg)
 
 	// 6. Inisialisasi Gin Engine & Middleware Global
 	r := gin.Default()
@@ -104,17 +105,27 @@ func main() {
 			vaultGroup := protected.Group("/vault")
 			{
 				vaultGroup.POST("/keys/generate", vaultHandler.GenerateKeyPair)
+				vaultGroup.GET("/keys/my", vaultShareHandler.GetMyKeyStatus)
+				vaultGroup.GET("/keys/:userId", vaultShareHandler.GetUserPublicKey)
+
 				vaultGroup.GET("/files", vaultHandler.GetMyVaultFiles)
 				vaultGroup.POST("/files", vaultHandler.UploadVaultFile)
+				vaultGroup.POST("/private-data", vaultShareHandler.UploadPrivateData)
+				vaultGroup.GET("/files/:id/download", vaultShareHandler.DownloadOwnVaultFile)
 				vaultGroup.POST("/files/:id/sign", vaultPDFHandler.SignDocument)
 				vaultGroup.GET("/files/:id/verify", vaultPDFHandler.VerifySignature)
 				vaultGroup.GET("/files/:id/download-signed", vaultPDFHandler.DownloadSignedPDF)
 				vaultGroup.POST("/verify-pdf", vaultPDFHandler.VerifyExternalPDF)
-				
-				// Secure Data Sharing
-				vaultGroup.POST("/share/request", vaultHandler.RequestAccess)
-				vaultGroup.POST("/share/requests/:id/approve", vaultHandler.ApproveShareRequest)
-				vaultGroup.POST("/share/requests/:id/revoke", vaultHandler.RevokeShareAccess)
+
+				// Secure Data Sharing (Out-of-Band Assignment 2)
+				vaultGroup.POST("/share/request", vaultShareHandler.RequestAccess)
+				vaultGroup.GET("/share/incoming", vaultShareHandler.GetIncomingRequests)
+				vaultGroup.GET("/share/outgoing", vaultShareHandler.GetOutgoingRequests)
+				vaultGroup.POST("/share/requests/:id/approve", vaultShareHandler.ApproveShareRequest)
+				vaultGroup.POST("/share/requests/:id/reject", vaultShareHandler.RejectShareRequest)
+				vaultGroup.POST("/share/requests/:id/revoke", vaultShareHandler.RevokeShareAccess)
+				vaultGroup.POST("/share/decrypt-key", vaultShareHandler.DecryptSharedKey)
+				vaultGroup.POST("/share/access", vaultShareHandler.AccessSharedData)
 			}
 		}
 	}

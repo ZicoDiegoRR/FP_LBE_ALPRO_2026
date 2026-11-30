@@ -23,6 +23,8 @@ type VaultFile struct {
 	Organization     *Organization `gorm:"foreignKey:OrganizationID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"organization,omitempty"`
 	
 	Filename         string       `gorm:"not null;size:255" json:"filename"`
+	DataType         string       `gorm:"default:'DOCUMENT';size:20" json:"data_type"` // TEXT, IMAGE, DOCUMENT
+	MimeType         string       `gorm:"size:100" json:"mime_type,omitempty"`
 	EncryptedPath    string       `gorm:"not null;size:255" json:"-"`
 	CryptoAlgorithm  string       `gorm:"not null;size:10" json:"crypto_algorithm"`
 	EncryptedKeyHex  string       `gorm:"type:text;not null" json:"-"`
