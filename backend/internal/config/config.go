@@ -3,6 +3,7 @@ package config
 import (
 	"log"
 	"os"
+	"strings"
 
 	"github.com/joho/godotenv"
 )
@@ -29,7 +30,15 @@ func LoadConfig() *Config {
 		log.Println("[INFO] File .env tidak ditemukan, menggunakan environment OS bawaan")
 	}
 
-	cryptoKeyAES := getEnv("CRYPTO_KEY_AES", "12345678901234567890123456789012") // 32 byte
+	cryptoKeyAES := strings.TrimSpace(getEnv("CRYPTO_KEY_AES", "12345678901234567890123456789012")) // 32 byte
+	cryptoMasterKey := strings.TrimSpace(getEnv("CRYPTO_MASTER_KEY", cryptoKeyAES))                 // 32 byte KEK (fallback ke CRYPTO_KEY_AES)
+
+	if len(cryptoMasterKey) != 32 {
+		log.Fatalf("[FATAL] CRYPTO_MASTER_KEY harus berukuran tepat 32 byte (saat ini %d byte)", len(cryptoMasterKey))
+	}
+	if os.Getenv("CRYPTO_MASTER_KEY") == "" || cryptoMasterKey == cryptoKeyAES {
+		log.Println("[WARN] CRYPTO_MASTER_KEY belum diset terpisah atau sama dengan CRYPTO_KEY_AES; disarankan mengisi 32 byte unik di .env")
+	}
 
 	return &Config{
 		Port:            getEnv("PORT", "8080"),
@@ -41,7 +50,7 @@ func LoadConfig() *Config {
 		CryptoKeyAES:    cryptoKeyAES,
 		CryptoKeyDES:    getEnv("CRYPTO_KEY_DES", "12345678"),         // 8 byte
 		CryptoKeyRC4:    getEnv("CRYPTO_KEY_RC4", "1234567890123456"), // 16 byte
-		CryptoMasterKey: getEnv("CRYPTO_MASTER_KEY", cryptoKeyAES),    // 32 byte KEK (fallback ke CRYPTO_KEY_AES)
+		CryptoMasterKey: cryptoMasterKey,
 		StoragePath:     getEnv("STORAGE_PATH", "./storage/encrypted"),
 	}
 }
