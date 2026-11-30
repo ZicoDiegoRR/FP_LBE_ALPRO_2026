@@ -95,11 +95,15 @@ func (h *VaultPDFHandler) SignDocument(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal membangkitkan kunci RSA otomatis: " + genErr.Error()})
 			return
 		}
-		// TODO(track1-merge): bungkus privPEM dengan crypto.WrapKey sebelum disimpan
+		wrappedPrivKey, wrapErr := crypto.WrapKey([]byte(privPEM), h.masterKeyBytes())
+		if wrapErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal mengenkripsi private key RSA: " + wrapErr.Error()})
+			return
+		}
 		newPair := model.UserKeyPair{
 			UserID:              userID,
 			PublicKeyPEM:        pubPEM,
-			EncryptedPrivateKey: privPEM,
+			EncryptedPrivateKey: wrappedPrivKey,
 		}
 		if saveErr := h.vaultRepo.SaveKeyPair(&newPair); saveErr != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal menyimpan pasangan kunci RSA"})
@@ -110,7 +114,7 @@ func (h *VaultPDFHandler) SignDocument(c *gin.Context) {
 	}
 
 	// Dekripsi file PDF asli dari brankas
-	keyBytes, err := decodeStoredFileAESKey(file.EncryptedKeyHex)
+	keyBytes, err := h.decodeStoredFileAESKey(file.EncryptedKeyHex)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Kunci enkripsi file tidak valid: " + err.Error()})
 		return
@@ -133,7 +137,7 @@ func (h *VaultPDFHandler) SignDocument(c *gin.Context) {
 		return
 	}
 
-	privKeyPEM, err := decodeStoredPrivateKey(keyPair.EncryptedPrivateKey)
+	privKeyPEM, err := h.decodeStoredPrivateKey(keyPair.EncryptedPrivateKey)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal membaca kunci privat penandatangan: " + err.Error()})
 		return
@@ -216,7 +220,7 @@ func (h *VaultPDFHandler) DownloadSignedPDF(c *gin.Context) {
 		return
 	}
 
-	keyBytes, err := decodeStoredFileAESKey(file.EncryptedKeyHex)
+	keyBytes, err := h.decodeStoredFileAESKey(file.EncryptedKeyHex)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Kunci enkripsi file tidak valid"})
 		return
@@ -274,7 +278,7 @@ func (h *VaultPDFHandler) VerifySignature(c *gin.Context) {
 		return
 	}
 
-	keyBytes, err := decodeStoredFileAESKey(file.EncryptedKeyHex)
+	keyBytes, err := h.decodeStoredFileAESKey(file.EncryptedKeyHex)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Kunci enkripsi file tidak valid"})
 		return
@@ -429,9 +433,27 @@ func parsePositiveUintParam(raw string) (uint, error) {
 	return uint(v), nil
 }
 
-func decodeStoredFileAESKey(storedHex string) ([]byte, error) {
-	// TODO(track1-merge): gunakan crypto.UnwrapKey apabila storedHex terenkripsi KEK
-	keyBytes, err := hex.DecodeString(strings.TrimSpace(storedHex))
+func (h *VaultPDFHandler) masterKeyBytes() []byte {
+	if h.cfg == nil {
+		return nil
+	}
+	return []byte(strings.TrimSpace(h.cfg.CryptoMasterKey))
+}
+
+func (h *VaultPDFHandler) decodeStoredFileAESKey(storedHex string) ([]byte, error) {
+	trimmed := strings.TrimSpace(storedHex)
+	if trimmed == "" {
+		return nil, fmt.Errorf("kunci enkripsi file kosong")
+	}
+
+	var keyBytes []byte
+	var err error
+	if crypto.IsWrappedKey(trimmed) {
+		keyBytes, err = crypto.UnwrapKey(trimmed, h.masterKeyBytes())
+	} else {
+		// Fallback aman untuk data lama berupa hex plaintext 32-byte
+		keyBytes, err = hex.DecodeString(trimmed)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -441,11 +463,20 @@ func decodeStoredFileAESKey(storedHex string) ([]byte, error) {
 	return keyBytes, nil
 }
 
-func decodeStoredPrivateKey(storedPEM string) (string, error) {
-	// TODO(track1-merge): gunakan crypto.UnwrapKey apabila storedPEM terenkripsi KEK
+func (h *VaultPDFHandler) decodeStoredPrivateKey(storedPEM string) (string, error) {
 	trimmed := strings.TrimSpace(storedPEM)
 	if trimmed == "" {
 		return "", fmt.Errorf("private key kosong")
+	}
+	if crypto.IsWrappedKey(trimmed) {
+		plain, err := crypto.UnwrapKey(trimmed, h.masterKeyBytes())
+		if err != nil {
+			return "", err
+		}
+		trimmed = strings.TrimSpace(string(plain))
+		if trimmed == "" {
+			return "", fmt.Errorf("private key kosong setelah dekripsi KEK")
+		}
 	}
 	return trimmed, nil
 }

@@ -134,7 +134,10 @@ func setupVaultPDFTestRouter(store *mockVaultPDFStore, storageDir string, active
 		c.Next()
 	})
 
-	cfg := &config.Config{StoragePath: storageDir}
+	cfg := &config.Config{
+		StoragePath:     storageDir,
+		CryptoMasterKey: "12345678901234567890123456789012",
+	}
 	cs := crypto.NewCryptoService()
 	h := NewVaultPDFHandler(store, cs, cfg)
 
@@ -204,6 +207,9 @@ func TestVaultPDFHandler_FullWorkflowAndTampering(t *testing.T) {
 	}
 	if signResp["embedded"] != true || signResp["key_auto_generated"] != true {
 		t.Fatalf("Respons SignDocument tidak sesuai: %+v", signResp)
+	}
+	if kp, ok := store.keyPairs[1]; !ok || !crypto.IsWrappedKey(kp.EncryptedPrivateKey) {
+		t.Fatalf("Private key RSA hasil auto-generate wajib terenkripsi KEK (prefix v1:)")
 	}
 
 	// 3. Download signed PDF
