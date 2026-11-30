@@ -28,10 +28,11 @@ type VaultFile struct {
 	EncryptedKeyHex  string       `gorm:"type:text;not null" json:"-"`
 	
 	// Integritas Dokumen & Tanda Tangan Digital
-	FileHash         string       `gorm:"size:64;not null" json:"file_hash"`
-	IsSigned         bool         `gorm:"default:false" json:"is_signed"`
-	SignatureHex     string       `gorm:"type:text" json:"signature,omitempty"`
-	SignedAt         *time.Time   `json:"signed_at,omitempty"`
+	FileHash            string       `gorm:"size:64;not null" json:"file_hash"`
+	IsSigned            bool         `gorm:"default:false" json:"is_signed"`
+	SignatureHex        string       `gorm:"type:text" json:"signature,omitempty"`
+	SignedAt            *time.Time   `json:"signed_at,omitempty"`
+	SignedEncryptedPath string       `gorm:"size:255" json:"-"`
 	
 	// Secure Cloud Sharing
 	AccessCode       string       `gorm:"size:20;index" json:"access_code,omitempty"` // Kode undangan akses berkas
