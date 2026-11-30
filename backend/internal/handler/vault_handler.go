@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -30,11 +31,39 @@ func NewVaultHandler(
 	cryptoService *crypto.CryptoService,
 	cfg *config.Config,
 ) *VaultHandler {
+	if err := os.MkdirAll(cfg.StoragePath, 0755); err != nil {
+		fmt.Printf("[WARN] Gagal membuat direktori storage vault: %v\n", err)
+	}
+
 	return &VaultHandler{
 		vaultRepo:     vaultRepo,
 		cryptoService: cryptoService,
 		cfg:           cfg,
 	}
+}
+
+func (h *VaultHandler) masterKeyBytes() []byte {
+	return []byte(strings.TrimSpace(h.cfg.CryptoMasterKey))
+}
+
+func (h *VaultHandler) wrapSecret(plain []byte) (string, error) {
+	return crypto.WrapKey(plain, h.masterKeyBytes())
+}
+
+func (h *VaultHandler) unwrapPrivateKey(stored string) (string, error) {
+	plain, err := crypto.UnwrapKey(stored, h.masterKeyBytes())
+	if err != nil {
+		return "", err
+	}
+	return string(plain), nil
+}
+
+func (h *VaultHandler) unwrapFileKey(stored string) ([]byte, error) {
+	if crypto.IsWrappedKey(stored) {
+		return crypto.UnwrapKey(stored, h.masterKeyBytes())
+	}
+	// Fallback aman untuk data lama berupa hex plaintext 32-byte
+	return hex.DecodeString(stored)
 }
 
 // 1. GenerateKeyPair: Membuat pasangan kunci RSA untuk user saat ini
@@ -57,10 +86,16 @@ func (h *VaultHandler) GenerateKeyPair(c *gin.Context) {
 		return
 	}
 
+	wrappedPrivKey, err := h.wrapSecret([]byte(privPEM))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal mengenkripsi private key RSA: " + err.Error()})
+		return
+	}
+
 	keyPair := model.UserKeyPair{
 		UserID:              userID,
 		PublicKeyPEM:        pubPEM,
-		EncryptedPrivateKey: privPEM,
+		EncryptedPrivateKey: wrappedPrivKey,
 	}
 
 	if err := h.vaultRepo.SaveKeyPair(&keyPair); err != nil {
@@ -103,7 +138,16 @@ func (h *VaultHandler) UploadVaultFile(c *gin.Context) {
 
 	// Buat kunci simetris AES acak 32-byte khusus untuk file ini (Random Per-File Key)
 	perFileKey := make([]byte, 32)
-	rand.Read(perFileKey)
+	if _, err := rand.Read(perFileKey); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal membuat kunci enkripsi file"})
+		return
+	}
+
+	wrappedFileKey, err := h.wrapSecret(perFileKey)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal membungkus kunci file dengan KEK: " + err.Error()})
+		return
+	}
 
 	// Enkripsi file in-memory dengan AES-256-GCM
 	encryptedBytes, err := crypto.EncryptAES(fileBytes, perFileKey)
@@ -127,7 +171,7 @@ func (h *VaultHandler) UploadVaultFile(c *gin.Context) {
 		Filename:        fileHeader.Filename,
 		EncryptedPath:   destinationPath,
 		CryptoAlgorithm: "AES",
-		EncryptedKeyHex: hex.EncodeToString(perFileKey),
+		EncryptedKeyHex: wrappedFileKey,
 		FileHash:        fileHashHex,
 		IsSigned:        false,
 	}
@@ -171,15 +215,25 @@ func (h *VaultHandler) SignDocument(c *gin.Context) {
 		return
 	}
 
-	keyBytes, _ := hex.DecodeString(file.EncryptedKeyHex)
+	keyBytes, err := h.unwrapFileKey(file.EncryptedKeyHex)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal membuka kunci enkripsi dokumen"})
+		return
+	}
 	plainBytes, err := crypto.DecryptAES(encryptedBytes, keyBytes)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal mendekripsi isi dokumen"})
 		return
 	}
 
+	privPEM, err := h.unwrapPrivateKey(keyPair.EncryptedPrivateKey)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal membuka private key RSA"})
+		return
+	}
+
 	// Bubuhkan Digital Signature RSA pada hash dokumen
-	sigBytes, err := crypto.SignDocument(plainBytes, keyPair.EncryptedPrivateKey)
+	sigBytes, err := crypto.SignDocument(plainBytes, privPEM)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal membuat tanda tangan digital: " + err.Error()})
 		return
@@ -216,11 +270,29 @@ func (h *VaultHandler) VerifySignature(c *gin.Context) {
 		return
 	}
 
-	encryptedBytes, _ := os.ReadFile(file.EncryptedPath)
-	keyBytes, _ := hex.DecodeString(file.EncryptedKeyHex)
-	plainBytes, _ := crypto.DecryptAES(encryptedBytes, keyBytes)
+	encryptedBytes, err := os.ReadFile(file.EncryptedPath)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal membaca file fisik dokumen"})
+		return
+	}
 
-	sigBytes, _ := hex.DecodeString(file.SignatureHex)
+	keyBytes, err := h.unwrapFileKey(file.EncryptedKeyHex)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal membuka kunci enkripsi dokumen"})
+		return
+	}
+
+	plainBytes, err := crypto.DecryptAES(encryptedBytes, keyBytes)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal mendekripsi isi dokumen untuk verifikasi"})
+		return
+	}
+
+	sigBytes, err := hex.DecodeString(file.SignatureHex)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Format tanda tangan digital tidak valid"})
+		return
+	}
 
 	// Verifikasi tanda tangan terhadap isi file menggunakan Public Key
 	err = crypto.VerifyDocumentSignature(plainBytes, sigBytes, pubKeyPEM)
@@ -307,8 +379,12 @@ func (h *VaultHandler) ApproveShareRequest(c *gin.Context) {
 		return
 	}
 
-	// 2. Ambil kunci simetris file asli
-	fileKeyBytes, _ := hex.DecodeString(req.File.EncryptedKeyHex)
+	// 2. Ambil & unwrap kunci simetris file asli
+	fileKeyBytes, err := h.unwrapFileKey(req.File.EncryptedKeyHex)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal membuka kunci simetris berkas"})
+		return
+	}
 
 	// 3. ENKRIPSI KUNCI SIMETRIS DENGAN PUBLIC KEY PEMOHON (RSA-OAEP)
 	encryptedKeyForReq, err := crypto.EncryptRSAOAEP(fileKeyBytes, requesterPubKeyPEM)
