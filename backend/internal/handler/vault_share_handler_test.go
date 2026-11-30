@@ -31,6 +31,7 @@ func setupVaultShareTestEnv(t *testing.T) (*gin.Engine, *VaultHandler, *VaultSha
 	if err := db.AutoMigrate(
 		&model.User{},
 		&model.Organization{},
+		&model.OrganizationMember{},
 		&model.UserKeyPair{},
 		&model.VaultFile{},
 		&model.FileShareRequest{},
@@ -46,9 +47,10 @@ func setupVaultShareTestEnv(t *testing.T) (*gin.Engine, *VaultHandler, *VaultSha
 	}
 
 	vaultRepo := repository.NewVaultRepository(db)
+	orgRepo := repository.NewOrgRepository(db)
 	cryptoService := crypto.NewCryptoService()
 	vaultHandler := NewVaultHandler(vaultRepo, cryptoService, cfg)
-	shareHandler := NewVaultShareHandler(vaultRepo, cfg)
+	shareHandler := NewVaultShareHandler(vaultRepo, orgRepo, cfg)
 
 	r := gin.New()
 	return r, vaultHandler, shareHandler, vaultRepo, db
@@ -65,6 +67,30 @@ func seedTestUser(t *testing.T, db *gorm.DB, username string) model.User {
 		t.Fatalf("gagal membuat user test %s: %v", username, err)
 	}
 	return u
+}
+
+func seedTestRoom(t *testing.T, db *gorm.DB, ownerID uint, redeemCode string, approvedMemberIDs ...uint) model.Organization {
+	t.Helper()
+	org := model.Organization{
+		Name:       "Room " + redeemCode,
+		RedeemCode: redeemCode,
+		OwnerID:    ownerID,
+	}
+	if err := db.Create(&org).Error; err != nil {
+		t.Fatalf("gagal membuat room test: %v", err)
+	}
+	for _, memberID := range approvedMemberIDs {
+		m := model.OrganizationMember{
+			UserID:         memberID,
+			OrganizationID: org.ID,
+			Fullname:       "Member Test",
+			Status:         "APPROVED",
+		}
+		if err := db.Create(&m).Error; err != nil {
+			t.Fatalf("gagal menambahkan member test: %v", err)
+		}
+	}
+	return org
 }
 
 func withAuthUser(userID uint, h gin.HandlerFunc) gin.HandlerFunc {
@@ -211,8 +237,9 @@ func TestVaultShare_UploadAndDownloadOwnData(t *testing.T) {
 
 func TestVaultShare_EndToEndOutOfBandFlow(t *testing.T) {
 	r, vaultHandler, shareHandler, repo, db := setupVaultShareTestEnv(t)
-	owner := seedTestUser(t, db, "budi_owner")
-	requester := seedTestUser(t, db, "andi_req")
+	owner := seedTestUser(t, db, "budi_owner@its.ac.id")
+	requester := seedTestUser(t, db, "andi_req@its.ac.id")
+	seedTestRoom(t, db, owner.ID, "ROOM1111", requester.ID)
 
 	r.POST("/owner/keys", withAuthUser(owner.ID, vaultHandler.GenerateKeyPair))
 	r.POST("/req/keys", withAuthUser(requester.ID, vaultHandler.GenerateKeyPair))
@@ -382,8 +409,9 @@ func TestVaultShare_EndToEndOutOfBandFlow(t *testing.T) {
 
 func TestVaultShare_RejectFlow(t *testing.T) {
 	r, _, shareHandler, _, db := setupVaultShareTestEnv(t)
-	owner := seedTestUser(t, db, "owner_rej")
-	requester := seedTestUser(t, db, "req_rej")
+	owner := seedTestUser(t, db, "owner_rej@its.ac.id")
+	requester := seedTestUser(t, db, "req_rej@its.ac.id")
+	seedTestRoom(t, db, owner.ID, "ROOM2222", requester.ID)
 
 	r.POST("/owner/private-data", withAuthUser(owner.ID, shareHandler.UploadPrivateData))
 	r.POST("/req/share/request", withAuthUser(requester.ID, shareHandler.RequestAccess))
@@ -425,5 +453,57 @@ func TestVaultShare_RejectFlow(t *testing.T) {
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, fmt.Sprintf("/owner/share/requests/%d/approve", shareReqResp.Request.ID), nil))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 saat mencoba approve request REJECTED, got %d", w.Code)
+	}
+}
+
+func TestVaultShare_CrossRoomRejected(t *testing.T) {
+	r, _, shareHandler, _, db := setupVaultShareTestEnv(t)
+	owner := seedTestUser(t, db, "owner_roomA@its.ac.id")
+	outsider := seedTestUser(t, db, "outsider@its.ac.id")
+	pendingUser := seedTestUser(t, db, "pending@its.ac.id")
+	otherRoomUser := seedTestUser(t, db, "roomB_member@its.ac.id")
+
+	roomA := seedTestRoom(t, db, owner.ID, "ROOMAAAA")
+	// pendingUser masih PENDING di roomA
+	_ = db.Create(&model.OrganizationMember{
+		UserID:         pendingUser.ID,
+		OrganizationID: roomA.ID,
+		Fullname:       "Pending User",
+		Status:         "PENDING",
+	}).Error
+	// otherRoomUser APPROVED di roomB
+	seedTestRoom(t, db, otherRoomUser.ID, "ROOMBBBB")
+
+	r.POST("/owner/private-data", withAuthUser(owner.ID, shareHandler.UploadPrivateData))
+	r.POST("/outsider/request", withAuthUser(outsider.ID, shareHandler.RequestAccess))
+	r.POST("/pending/request", withAuthUser(pendingUser.ID, shareHandler.RequestAccess))
+	r.POST("/other/request", withAuthUser(otherRoomUser.ID, shareHandler.RequestAccess))
+
+	uploadBody, _ := json.Marshal(map[string]string{"content": "data khusus room A"})
+	req := httptest.NewRequest(http.MethodPost, "/owner/private-data", bytes.NewReader(uploadBody))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("upload gagal: %d %s", w.Code, w.Body.String())
+	}
+	var upResp struct {
+		AccessCode string `json:"access_code"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &upResp)
+
+	reqBody, _ := json.Marshal(map[string]string{
+		"access_code": upResp.AccessCode,
+		"reason":      "coba akses lintas room",
+	})
+
+	for _, path := range []string{"/outsider/request", "/pending/request", "/other/request"} {
+		rReq := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(reqBody))
+		rReq.Header.Set("Content-Type", "application/json")
+		rw := httptest.NewRecorder()
+		r.ServeHTTP(rw, rReq)
+		if rw.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 untuk %s, got %d: %s", path, rw.Code, rw.Body.String())
+		}
 	}
 }

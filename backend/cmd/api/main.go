@@ -39,7 +39,7 @@ func main() {
 	loanHandler := handler.NewLoanHandler(loanRepo, orgRepo, cryptoService, cfg)
 	vaultHandler := handler.NewVaultHandler(vaultRepo, cryptoService, cfg)
 	vaultPDFHandler := handler.NewVaultPDFHandler(vaultRepo, cryptoService, cfg)
-	vaultShareHandler := handler.NewVaultShareHandler(vaultRepo, cfg)
+	vaultShareHandler := handler.NewVaultShareHandler(vaultRepo, orgRepo, cfg)
 
 	// 6. Inisialisasi Gin Engine & Middleware Global
 	r := gin.Default()

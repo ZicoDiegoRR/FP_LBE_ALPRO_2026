@@ -24,17 +24,70 @@ import (
 // (TEXT/IMAGE/DOCUMENT), dan alur Out-of-Band Sharing (Assignment 2 Tahap 1-6).
 type VaultShareHandler struct {
 	vaultRepo *repository.VaultRepository
+	orgRepo   *repository.OrgRepository
 	cfg       *config.Config
 }
 
-func NewVaultShareHandler(vaultRepo *repository.VaultRepository, cfg *config.Config) *VaultShareHandler {
+func NewVaultShareHandler(vaultRepo *repository.VaultRepository, orgRepo *repository.OrgRepository, cfg *config.Config) *VaultShareHandler {
 	if err := os.MkdirAll(cfg.StoragePath, 0755); err != nil {
 		fmt.Printf("[WARN] Gagal membuat direktori storage vault: %v\n", err)
 	}
 	return &VaultShareHandler{
 		vaultRepo: vaultRepo,
+		orgRepo:   orgRepo,
 		cfg:       cfg,
 	}
+}
+
+func (h *VaultShareHandler) getApprovedRoomIDs(userID uint) (map[uint]bool, error) {
+	rooms := make(map[uint]bool)
+	if h.orgRepo == nil {
+		return rooms, nil
+	}
+
+	org, err := h.orgRepo.GetOrgByOwnerID(userID)
+	if err != nil {
+		return nil, err
+	}
+	if org != nil {
+		rooms[org.ID] = true
+	}
+
+	member, err := h.orgRepo.GetMembershipByUser(userID)
+	if err != nil {
+		return nil, err
+	}
+	if member != nil && member.Status == "APPROVED" {
+		rooms[member.OrganizationID] = true
+	}
+
+	return rooms, nil
+}
+
+func (h *VaultShareHandler) ensureSameApprovedRoom(ownerID, requesterID uint) (bool, error) {
+	if h.orgRepo == nil {
+		return true, nil
+	}
+
+	ownerRooms, err := h.getApprovedRoomIDs(ownerID)
+	if err != nil {
+		return false, err
+	}
+	if len(ownerRooms) == 0 {
+		return false, nil
+	}
+
+	reqRooms, err := h.getApprovedRoomIDs(requesterID)
+	if err != nil {
+		return false, err
+	}
+
+	for orgID := range reqRooms {
+		if ownerRooms[orgID] {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (h *VaultShareHandler) masterKeyBytes() []byte {
@@ -358,6 +411,16 @@ func (h *VaultShareHandler) RequestAccess(c *gin.Context) {
 		return
 	}
 
+	sameRoom, err := h.ensureSameApprovedRoom(file.OwnerID, requesterID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal memverifikasi keanggotaan room"})
+		return
+	}
+	if !sameRoom {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Akses ditolak: berbagi berkas hanya diizinkan untuk sesama anggota APPROVED dalam 1 room/organisasi"})
+		return
+	}
+
 	exists, err := h.vaultRepo.HasActiveShareRequest(file.ID, requesterID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal memeriksa status permohonan"})
@@ -476,6 +539,16 @@ func (h *VaultShareHandler) ApproveShareRequest(c *gin.Context) {
 	}
 	if req.Status != "PENDING" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Hanya permohonan PENDING yang dapat disetujui (status saat ini: %s)", req.Status)})
+		return
+	}
+
+	sameRoom, err := h.ensureSameApprovedRoom(req.OwnerID, req.RequesterID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal memverifikasi keanggotaan room"})
+		return
+	}
+	if !sameRoom {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Akses ditolak: pemohon tidak berada dalam room/organisasi APPROVED yang sama dengan Anda"})
 		return
 	}
 
@@ -639,6 +712,16 @@ func (h *VaultShareHandler) AccessSharedData(c *gin.Context) {
 
 	if err != nil || file == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Data privat tidak ditemukan"})
+		return
+	}
+
+	sameRoom, err := h.ensureSameApprovedRoom(file.OwnerID, requesterID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal memverifikasi keanggotaan room"})
+		return
+	}
+	if !sameRoom {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Akses ditolak: Anda dan pemilik berkas tidak berada dalam room/organisasi APPROVED yang sama"})
 		return
 	}
 
