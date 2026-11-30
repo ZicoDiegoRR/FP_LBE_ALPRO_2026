@@ -23,6 +23,9 @@ import {
   FolderLock
 } from 'lucide-react';
 import { apiRequest, clearStoredToken, downloadProtectedFile, getStoredToken } from '@/lib/api';
+import KeyManagementPanel from '@/components/vault/KeyManagementPanel';
+import PrivateDataPanel from '@/components/vault/PrivateDataPanel';
+import OutOfBandSharePanel from '@/components/vault/OutOfBandSharePanel';
 
 const formatDateInput = (date: Date) => date.toISOString().split('T')[0];
 
@@ -957,134 +960,9 @@ export default function DashboardPage() {
         {/* ======================================================== */}
         {activeTab === 'vault' && (
           <div className="space-y-8">
-            
-            {/* Banner Modul Kriptografi & Key Management */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 sm:p-8 text-white flex flex-col sm:flex-row justify-between items-start sm:items-center gap-6 shadow-xl">
-              <div>
-                <div className="inline-flex items-center gap-2 px-3 py-1 bg-emerald-500/10 text-emerald-400 rounded-full text-xs font-semibold mb-3 border border-emerald-500/20">
-                  <Fingerprint className="w-3.5 h-3.5" /> Asymmetric RSA-2048 & SHA-256 Signature
-                </div>
-                <h2 className="text-2xl font-bold tracking-tight">Brankas Kriptografi Pribadi</h2>
-                <p className="text-xs text-slate-400 mt-1 max-w-xl">
-                  Amankan berkas privat dengan enkripsi AES-256, bubuhkan tanda tangan digital (Digital Signature), dan bagikan secara aman menggunakan pertukaran kunci RSA-OAEP.
-                </p>
-              </div>
-
-              <div className="text-center sm:text-right">
-                <button
-                  onClick={handleGenerateRSA}
-                  disabled={actionLoading}
-                  className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl text-xs transition-all shadow-lg shadow-emerald-600/30 flex items-center gap-2"
-                >
-                  <Key className="w-4 h-4" /> Generate Pasangan Kunci RSA
-                </button>
-                <span className="text-[10px] text-slate-400 block mt-1.5">Kunci 2048-bit otomatis tersimpan aman</span>
-              </div>
-            </div>
-
-            {/* Form Upload ke Brankas Pribadi */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
-              <h3 className="font-bold text-slate-900 text-sm mb-2 flex items-center gap-2">
-                <Lock className="w-4 h-4 text-emerald-600" /> Simpan Dokumen Baru ke Brankas Pribadi
-              </h3>
-              <p className="text-xs text-slate-500 mb-4">
-                Dokumen akan dienkripsi dengan kunci AES-256 unik dan dihitung nilai integritas SHA-256-nya.
-              </p>
-              <form onSubmit={handleUploadVault} className="flex flex-col sm:flex-row gap-3">
-                <input
-                  type="file"
-                  required
-                  onChange={(e) => setVaultUploadFile(e.target.files?.[0] || null)}
-                  className="flex-1 text-xs text-slate-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:bg-emerald-50 file:text-emerald-700 file:font-semibold"
-                />
-                <button
-                  type="submit"
-                  disabled={actionLoading}
-                  className="px-6 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition-all shadow-md"
-                >
-                  {actionLoading ? 'Mengenkripsi...' : 'Enkripsi & Simpan ke Brankas'}
-                </button>
-              </form>
-            </div>
-
-            {/* Tabel Berkas Brankas & Tanda Tangan Digital */}
-            <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-              <div className="px-6 py-4 border-b border-slate-200 flex justify-between items-center">
-                <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
-                  <FileText className="w-4 h-4 text-emerald-600" /> Daftar Berkas Brankas & Status Tanda Tangan
-                </h3>
-                <span className="text-xs bg-slate-100 px-3 py-1 rounded-full font-semibold text-slate-600">
-                  {vaultFiles.length} Berkas Tersimpan
-                </span>
-              </div>
-
-              {vaultFiles.length === 0 ? (
-                <div className="p-12 text-center text-slate-400 text-xs">
-                  <FolderLock className="w-10 h-10 mx-auto text-slate-300 mb-2" />
-                  Belum ada berkas di brankas digital Anda.
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider font-semibold border-b border-slate-200">
-                      <tr>
-                        <th className="py-3.5 px-6">Nama File</th>
-                        <th className="py-3.5 px-6">Enkripsi</th>
-                        <th className="py-3.5 px-6">Hash Integritas (SHA-256)</th>
-                        <th className="py-3.5 px-6">Tanda Tangan Digital</th>
-                        <th className="py-3.5 px-6 text-right">Aksi Kriptografi</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {vaultFiles.map((file) => (
-                        <tr key={file.id} className="hover:bg-slate-50 transition-colors">
-                          <td className="py-3.5 px-6 font-semibold text-slate-900">{file.filename}</td>
-                          <td className="py-3.5 px-6">
-                            <span className="px-2.5 py-0.5 bg-emerald-100 text-emerald-800 font-bold rounded text-[10px]">
-                              {file.crypto_algorithm}-256-GCM
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-6 font-mono text-[11px] text-slate-500">
-                            <span title={file.file_hash} className="cursor-help">
-                              {file.file_hash.substring(0, 16)}...
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-6">
-                            {file.is_signed ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold rounded-full text-[10px]">
-                                <CheckCircle className="w-3 h-3" /> Signed (RSA)
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-slate-100 text-slate-500 rounded-full text-[10px] font-medium">
-                                Belum Ditandatangani
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-6 text-right space-x-2">
-                            {!file.is_signed ? (
-                              <button
-                                onClick={() => handleSignFile(file.id)}
-                                className="px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 font-bold rounded-lg border border-purple-200 transition-colors"
-                              >
-                                Tandatangani (Sign)
-                              </button>
-                            ) : (
-                              <button
-                                onClick={() => handleVerifyFile(file.id)}
-                                className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold rounded-lg border border-emerald-200 transition-colors"
-                              >
-                                Verifikasi Keaslian
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-
+            <KeyManagementPanel />
+            <PrivateDataPanel />
+            <OutOfBandSharePanel />
           </div>
         )}
 

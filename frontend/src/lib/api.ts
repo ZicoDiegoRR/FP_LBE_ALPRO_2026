@@ -60,19 +60,24 @@ export async function apiRequest<T>(
   return data as T;
 }
 
-// Helper untuk mengunduh berkas terproteksi JWT (dekripsi on-the-fly dari backend)
-export async function downloadProtectedFile(
+// Helper untuk mengambil blob terproteksi JWT (untuk pratinjau gambar atau unduhan)
+export async function fetchProtectedBlob(
   endpoint: string,
+  options: RequestInit = {},
   fallbackFilename = 'document'
-): Promise<void> {
+): Promise<{ blob: Blob; filename: string; contentType: string }> {
   const token = getStoredToken();
-  const headers = new Headers();
+  const headers = new Headers(options.headers || {});
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
   }
+  if (!(options.body instanceof FormData) && options.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
 
   const response = await fetch(`${API_URL}${endpoint}`, {
-    method: 'GET',
+    ...options,
+    method: options.method || 'GET',
     headers,
   });
 
@@ -86,14 +91,24 @@ export async function downloadProtectedFile(
 
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new Error(data.error || 'Gagal mengunduh dokumen');
+    throw new Error(data.error || 'Gagal mengambil berkas terproteksi');
   }
 
   const disposition = response.headers.get('Content-Disposition') || '';
   const match = disposition.match(/filename="?([^"]+)"?/i);
   const filename = match?.[1] || fallbackFilename;
-
+  const contentType = response.headers.get('Content-Type') || 'application/octet-stream';
   const blob = await response.blob();
+
+  return { blob, filename, contentType };
+}
+
+// Helper untuk mengunduh berkas terproteksi JWT (dekripsi on-the-fly dari backend)
+export async function downloadProtectedFile(
+  endpoint: string,
+  fallbackFilename = 'document'
+): Promise<void> {
+  const { blob, filename } = await fetchProtectedBlob(endpoint, { method: 'GET' }, fallbackFilename);
   const url = window.URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
