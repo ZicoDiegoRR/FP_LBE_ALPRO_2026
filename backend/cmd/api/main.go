@@ -38,6 +38,7 @@ func main() {
 	orgHandler := handler.NewOrgHandler(orgRepo, cryptoService, cfg)
 	loanHandler := handler.NewLoanHandler(loanRepo, orgRepo, cryptoService, cfg)
 	vaultHandler := handler.NewVaultHandler(vaultRepo, cryptoService, cfg)
+	vaultPDFHandler := handler.NewVaultPDFHandler(vaultRepo, cryptoService, cfg)
 
 	// 6. Inisialisasi Gin Engine & Middleware Global
 	r := gin.Default()
@@ -105,8 +106,10 @@ func main() {
 				vaultGroup.POST("/keys/generate", vaultHandler.GenerateKeyPair)
 				vaultGroup.GET("/files", vaultHandler.GetMyVaultFiles)
 				vaultGroup.POST("/files", vaultHandler.UploadVaultFile)
-				vaultGroup.POST("/files/:id/sign", vaultHandler.SignDocument)
-				vaultGroup.GET("/files/:id/verify", vaultHandler.VerifySignature)
+				vaultGroup.POST("/files/:id/sign", vaultPDFHandler.SignDocument)
+				vaultGroup.GET("/files/:id/verify", vaultPDFHandler.VerifySignature)
+				vaultGroup.GET("/files/:id/download-signed", vaultPDFHandler.DownloadSignedPDF)
+				vaultGroup.POST("/verify-pdf", vaultPDFHandler.VerifyExternalPDF)
 				
 				// Secure Data Sharing
 				vaultGroup.POST("/share/request", vaultHandler.RequestAccess)
