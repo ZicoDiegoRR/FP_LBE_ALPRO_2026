@@ -240,8 +240,33 @@ func (h *OrgHandler) GetPendingMembers(c *gin.Context) {
 
 // VerifyMember (Admin) menyetujui atau menolak anggota
 func (h *OrgHandler) VerifyMember(c *gin.Context) {
+	adminID := c.MustGet("user_id").(uint)
+	adminOrg, err := h.orgRepo.GetOrgByOwnerID(adminID)
+	if err != nil || adminOrg == nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Akses ditolak: Anda tidak memiliki organisasi"})
+		return
+	}
+
 	memberIDStr := c.Param("id")
-	memberID, _ := strconv.ParseUint(memberIDStr, 10, 32)
+	memberID, err := strconv.ParseUint(memberIDStr, 10, 32)
+	if err != nil || memberID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ID anggota tidak valid"})
+		return
+	}
+
+	member, err := h.orgRepo.GetMemberByID(uint(memberID))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal memeriksa data anggota"})
+		return
+	}
+	if member == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Data anggota tidak ditemukan"})
+		return
+	}
+	if member.OrganizationID != adminOrg.ID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Akses ditolak: anggota bukan berasal dari organisasi Anda"})
+		return
+	}
 
 	var input struct {
 		Status string `json:"status" binding:"required,oneof=APPROVED REJECTED"`
@@ -301,16 +326,38 @@ func (h *OrgHandler) AddEquipment(c *gin.Context) {
 
 // GetEquipments melihat daftar barang inventaris
 func (h *OrgHandler) GetEquipments(c *gin.Context) {
+	userID := c.MustGet("user_id").(uint)
+	role := c.MustGet("role").(string)
 	orgIDStr := c.Query("org_id")
 	var orgID uint
 
 	if orgIDStr != "" {
-		parsed, _ := strconv.ParseUint(orgIDStr, 10, 32)
-		orgID = uint(parsed)
-	} else {
-		userID := c.MustGet("user_id").(uint)
-		role := c.MustGet("role").(string)
+		parsed, err := strconv.ParseUint(orgIDStr, 10, 32)
+		if err != nil || parsed == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Parameter org_id tidak valid"})
+			return
+		}
+		requestedOrgID := uint(parsed)
 
+		authorized := false
+		if strings.EqualFold(role, "admin") {
+			org, _ := h.orgRepo.GetOrgByOwnerID(userID)
+			if org != nil && org.ID == requestedOrgID {
+				authorized = true
+			}
+		} else {
+			member, _ := h.orgRepo.GetMembershipByUser(userID)
+			if member != nil && member.Status == "APPROVED" && member.OrganizationID == requestedOrgID {
+				authorized = true
+			}
+		}
+
+		if !authorized {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Akses ditolak: Anda tidak memiliki wewenang melihat inventaris organisasi ini"})
+			return
+		}
+		orgID = requestedOrgID
+	} else {
 		if strings.EqualFold(role, "admin") {
 			org, _ := h.orgRepo.GetOrgByOwnerID(userID)
 			if org != nil {

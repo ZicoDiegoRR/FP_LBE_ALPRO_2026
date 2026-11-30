@@ -288,10 +288,40 @@ func (h *LoanHandler) GetOrgLoans(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"loans": loans})
 }
 
+func (h *LoanHandler) verifyAdminOwnsLoan(c *gin.Context, loanID uint) (*model.Loan, bool) {
+	adminID := c.MustGet("user_id").(uint)
+	adminOrg, err := h.orgRepo.GetOrgByOwnerID(adminID)
+	if err != nil || adminOrg == nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Akses ditolak: Anda tidak memiliki organisasi"})
+		return nil, false
+	}
+
+	loan, err := h.loanRepo.GetLoanByID(loanID)
+	if err != nil || loan == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Transaksi peminjaman tidak ditemukan"})
+		return nil, false
+	}
+
+	if loan.OrganizationID != adminOrg.ID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Akses ditolak: transaksi peminjaman bukan milik organisasi Anda"})
+		return nil, false
+	}
+
+	return loan, true
+}
+
 // ApproveLoan (Admin) menyetujui peminjaman dan mengalokasikan stok secara atomik
 func (h *LoanHandler) ApproveLoan(c *gin.Context) {
 	loanIDStr := c.Param("id")
-	loanID, _ := strconv.ParseUint(loanIDStr, 10, 32)
+	loanID, err := strconv.ParseUint(loanIDStr, 10, 32)
+	if err != nil || loanID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ID transaksi peminjaman tidak valid"})
+		return
+	}
+
+	if _, ok := h.verifyAdminOwnsLoan(c, uint(loanID)); !ok {
+		return
+	}
 
 	if err := h.loanRepo.ApproveAndAllocateStock(uint(loanID)); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -304,7 +334,15 @@ func (h *LoanHandler) ApproveLoan(c *gin.Context) {
 // RejectLoan (Admin) menolak peminjaman dengan alasan
 func (h *LoanHandler) RejectLoan(c *gin.Context) {
 	loanIDStr := c.Param("id")
-	loanID, _ := strconv.ParseUint(loanIDStr, 10, 32)
+	loanID, err := strconv.ParseUint(loanIDStr, 10, 32)
+	if err != nil || loanID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ID transaksi peminjaman tidak valid"})
+		return
+	}
+
+	if _, ok := h.verifyAdminOwnsLoan(c, uint(loanID)); !ok {
+		return
+	}
 
 	var input struct {
 		Reason string `json:"reason" binding:"required"`
@@ -345,7 +383,15 @@ func (h *LoanHandler) RequestReturn(c *gin.Context) {
 // ConfirmReturn (Admin) memverifikasi kondisi fisik barang dan mengembalikan stok
 func (h *LoanHandler) ConfirmReturn(c *gin.Context) {
 	loanIDStr := c.Param("id")
-	loanID, _ := strconv.ParseUint(loanIDStr, 10, 32)
+	loanID, err := strconv.ParseUint(loanIDStr, 10, 32)
+	if err != nil || loanID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ID transaksi peminjaman tidak valid"})
+		return
+	}
+
+	if _, ok := h.verifyAdminOwnsLoan(c, uint(loanID)); !ok {
+		return
+	}
 
 	var input struct {
 		Condition string `json:"condition" binding:"required,oneof=BAIK RUSAK HILANG"`

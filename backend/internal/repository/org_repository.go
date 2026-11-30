@@ -87,6 +87,18 @@ func (r *OrgRepository) GetPendingMembersByOrg(orgID uint) ([]model.Organization
 	return members, err
 }
 
+func (r *OrgRepository) GetMemberByID(memberID uint) (*model.OrganizationMember, error) {
+	var member model.OrganizationMember
+	err := r.db.First(&member, memberID).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &member, nil
+}
+
 func (r *OrgRepository) UpdateMemberStatus(memberID uint, status string) error {
 	return r.db.Model(&model.OrganizationMember{}).Where("id = ?", memberID).Update("status", status).Error
 }
