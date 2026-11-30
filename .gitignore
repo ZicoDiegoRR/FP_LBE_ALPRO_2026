@@ -1,0 +1,22 @@
+# Environment
+.env
+backend/.env
+frontend/.env
+
+# SQLite local databases
+backend/data/*.db
+backend/data/*.db-wal
+backend/data/*.db-shm
+
+# Private uploaded files
+backend/storage/uploads/*
+!backend/storage/uploads/.gitkeep
+
+# Go binaries
+backend/bin/
+backend/server.exe
+
+# Node / Vite
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
