@@ -109,14 +109,22 @@ func (r *LoanRepository) RejectLoan(loanID uint, reason string) error {
 
 // RequestReturn (Oleh Peminjam) mengajukan konfirmasi bahwa barang siap/sudah dikembalikan
 func (r *LoanRepository) RequestReturn(loanID uint, userID uint) error {
-	return r.db.Model(&model.Loan{}).
+	res := r.db.Model(&model.Loan{}).
 		Where("id = ? AND user_id = ? AND status = ?", loanID, userID, model.LoanStatusBorrowed).
-		Update("status", model.LoanStatusReturnRequested).Error
+		Update("status", model.LoanStatusReturnRequested)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return errors.New("pengajuan pengembalian ditolak: pastikan transaksi milik Anda dan berstatus BORROWED")
+	}
+	return nil
 }
 
-// ConfirmReturn (Oleh Penyedia) memverifikasi kondisi fisik barang dan mengembalikan stok secara atomik
-func (r *LoanRepository) ConfirmReturn(loanID uint, condition, notes string) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
+// ConfirmReturn (Oleh Penyedia) memverifikasi kondisi fisik barang dan menyinkronkan stok secara atomik
+func (r *LoanRepository) ConfirmReturn(loanID uint, condition, notes string) (*model.Equipment, error) {
+	var updatedEq model.Equipment
+	err := r.db.Transaction(func(tx *gorm.DB) error {
 		var loan model.Loan
 		if err := tx.First(&loan, loanID).Error; err != nil {
 			return err
@@ -136,22 +144,35 @@ func (r *LoanRepository) ConfirmReturn(loanID uint, condition, notes string) err
 			return err
 		}
 
-		// Hanya kembalikan stok tersedia jika kondisi barang BAIK
-		if condition == "BAIK" {
-			var eq model.Equipment
-			if err := tx.First(&eq, loan.EquipmentID).Error; err != nil {
-				return err
-			}
-			eq.AvailableQuantity += loan.Quantity
-			if eq.AvailableQuantity > eq.TotalQuantity {
-				eq.AvailableQuantity = eq.TotalQuantity
-			}
-			if eq.AvailableQuantity > 0 {
-				eq.Status = "AVAILABLE"
-			}
-			return tx.Save(&eq).Error
+		if err := tx.First(&updatedEq, loan.EquipmentID).Error; err != nil {
+			return err
 		}
 
-		return nil
+		if condition == "BAIK" {
+			updatedEq.AvailableQuantity += loan.Quantity
+			if updatedEq.AvailableQuantity > updatedEq.TotalQuantity {
+				updatedEq.AvailableQuantity = updatedEq.TotalQuantity
+			}
+		} else if condition == "RUSAK" || condition == "HILANG" {
+			updatedEq.TotalQuantity -= loan.Quantity
+			if updatedEq.TotalQuantity < updatedEq.AvailableQuantity {
+				updatedEq.TotalQuantity = updatedEq.AvailableQuantity
+			}
+			if updatedEq.TotalQuantity < 0 {
+				updatedEq.TotalQuantity = 0
+			}
+		}
+
+		if updatedEq.AvailableQuantity > 0 {
+			updatedEq.Status = "AVAILABLE"
+		} else {
+			updatedEq.Status = "BORROWED"
+		}
+
+		return tx.Save(&updatedEq).Error
 	})
+	if err != nil {
+		return nil, err
+	}
+	return &updatedEq, nil
 }

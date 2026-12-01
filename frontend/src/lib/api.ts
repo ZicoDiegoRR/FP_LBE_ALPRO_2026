@@ -38,6 +38,7 @@ export async function apiRequest<T>(
   }
 
   const response = await fetch(`${API_URL}${endpoint}`, {
+    cache: 'no-store',
     ...options,
     headers,
   });

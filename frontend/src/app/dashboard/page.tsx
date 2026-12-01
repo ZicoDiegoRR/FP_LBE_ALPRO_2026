@@ -101,6 +101,14 @@ export default function DashboardPage() {
       return;
     }
     loadDashboardData();
+
+    const handleFocus = () => {
+      if (getStoredToken()) {
+        loadDashboardData();
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
   }, [router]);
 
   const loadDashboardData = async () => {
@@ -262,7 +270,7 @@ export default function DashboardPage() {
     try {
       await apiRequest(`/admin/org/loans/${loanId}/approve`, { method: 'PATCH' });
       setMsg({ type: 'success', text: 'Peminjaman berhasil disetujui dan stok diperbarui!' });
-      loadDashboardData();
+      await loadDashboardData();
     } catch (err: any) {
       setMsg({ type: 'error', text: err.message });
     } finally {
@@ -281,7 +289,7 @@ export default function DashboardPage() {
         body: JSON.stringify({ reason: reason.trim() }),
       });
       setMsg({ type: 'success', text: 'Pengajuan peminjaman ditolak.' });
-      loadDashboardData();
+      await loadDashboardData();
     } catch (err: any) {
       setMsg({ type: 'error', text: err.message });
     } finally {
@@ -305,8 +313,8 @@ export default function DashboardPage() {
         method: 'POST',
         body: JSON.stringify({ condition, notes }),
       });
-      setMsg({ type: 'success', text: 'Pengembalian berhasil dikonfirmasi!' });
-      loadDashboardData();
+      setMsg({ type: 'success', text: 'Pengembalian berhasil dikonfirmasi dan stok telah diperbarui!' });
+      await loadDashboardData();
     } catch (err: any) {
       setMsg({ type: 'error', text: err.message });
     } finally {
@@ -319,8 +327,8 @@ export default function DashboardPage() {
     setMsg(null);
     try {
       await apiRequest(`/loans/${loanId}/return-request`, { method: 'POST' });
-      setMsg({ type: 'success', text: 'Permintaan pengembalian dikirim! Menunggu konfirmasi Admin.' });
-      loadDashboardData();
+      setMsg({ type: 'success', text: 'Permintaan pengembalian dikirim! Menunggu konfirmasi Admin agar stok kembali.' });
+      await loadDashboardData();
     } catch (err: any) {
       setMsg({ type: 'error', text: err.message });
     } finally {
@@ -771,7 +779,16 @@ export default function DashboardPage() {
                                   <td className="py-3 px-4 max-w-xs truncate" title={l.purpose}>{l.purpose || '-'}</td>
                                   <td className="py-3 px-4 font-bold text-emerald-700">{l.crypto_algorithm}</td>
                                   <td className="py-3 px-4">
-                                    <span className="px-2 py-0.5 bg-amber-50 text-amber-800 rounded font-bold text-[10px]">{l.status}</span>
+                                    <span className={`px-2 py-0.5 rounded font-bold text-[10px] ${
+                                      l.status === 'RETURN_REQUESTED'
+                                        ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                                        : 'bg-amber-50 text-amber-800'
+                                    }`}>
+                                      {l.status}
+                                    </span>
+                                    {l.status === 'RETURN_REQUESTED' && (
+                                      <p className="text-[10px] text-blue-700 mt-0.5 font-medium">Perlu Konfirmasi Kembali</p>
+                                    )}
                                   </td>
                                   <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
                                     {l.original_filename && (
@@ -919,7 +936,16 @@ export default function DashboardPage() {
                                 <td className="py-2.5 px-4 max-w-xs truncate" title={l.purpose}>{l.purpose || '-'}</td>
                                 <td className="py-2.5 px-4 font-bold text-emerald-700">{l.crypto_algorithm}</td>
                                 <td className="py-2.5 px-4">
-                                  <span className="px-2 py-0.5 bg-amber-50 text-amber-800 rounded font-bold">{l.status}</span>
+                                  <span className={`px-2 py-0.5 rounded font-bold ${
+                                    l.status === 'RETURN_REQUESTED'
+                                      ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                                      : 'bg-amber-50 text-amber-800'
+                                  }`}>
+                                    {l.status}
+                                  </span>
+                                  {l.status === 'RETURN_REQUESTED' && (
+                                    <p className="text-[10px] text-blue-700 mt-0.5">Menunggu Konfirmasi Admin agar stok kembali</p>
+                                  )}
                                   {l.reject_reason && <p className="text-[10px] text-red-600 mt-0.5">Alasan: {l.reject_reason}</p>}
                                   {l.return_notes && <p className="text-[10px] text-slate-500 mt-0.5">Catatan: {l.return_notes}</p>}
                                 </td>

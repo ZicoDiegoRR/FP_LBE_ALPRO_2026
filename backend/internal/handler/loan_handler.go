@@ -394,10 +394,16 @@ func (h *LoanHandler) ConfirmReturn(c *gin.Context) {
 	}
 
 	var input struct {
-		Condition string `json:"condition" binding:"required,oneof=BAIK RUSAK HILANG"`
+		Condition string `json:"condition" binding:"required"`
 		Notes     string `json:"notes"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Kondisi barang wajib diisi (BAIK, RUSAK, atau HILANG)"})
+		return
+	}
+
+	input.Condition = strings.ToUpper(strings.TrimSpace(input.Condition))
+	if input.Condition != "BAIK" && input.Condition != "RUSAK" && input.Condition != "HILANG" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Kondisi barang harus BAIK, RUSAK, atau HILANG"})
 		return
 	}
@@ -408,12 +414,16 @@ func (h *LoanHandler) ConfirmReturn(c *gin.Context) {
 		return
 	}
 
-	if err := h.loanRepo.ConfirmReturn(uint(loanID), input.Condition, encNotes); err != nil {
+	updatedEq, err := h.loanRepo.ConfirmReturn(uint(loanID), input.Condition, encNotes)
+	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "Pengembalian berhasil diverifikasi dan transaksi selesai!"})
+	c.JSON(http.StatusOK, gin.H{
+		"message":   "Pengembalian berhasil diverifikasi dan transaksi selesai!",
+		"equipment": updatedEq,
+	})
 }
 
 // DownloadDecryptedFile mengunduh berkas dengan Otorisasi Multi-Tenant Ketat
