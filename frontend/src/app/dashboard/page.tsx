@@ -93,6 +93,7 @@ export default function DashboardPage() {
   // Notifikasi Feedback
   const [msg, setMsg] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
+  const [keyRefreshTick, setKeyRefreshTick] = useState(0);
 
   useEffect(() => {
     const token = getStoredToken();
@@ -986,8 +987,8 @@ export default function DashboardPage() {
         {/* ======================================================== */}
         {activeTab === 'vault' && (
           <div className="space-y-8">
-            <KeyManagementPanel />
-            <PrivateDataPanel />
+            <KeyManagementPanel refreshTrigger={keyRefreshTick} />
+            <PrivateDataPanel onKeyGenerated={() => setKeyRefreshTick((t) => t + 1)} />
             <OutOfBandSharePanel />
           </div>
         )}

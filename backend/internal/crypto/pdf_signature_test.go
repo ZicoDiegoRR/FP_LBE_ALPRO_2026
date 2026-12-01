@@ -2,6 +2,7 @@ package crypto
 
 import (
 	"bytes"
+	"compress/zlib"
 	"encoding/binary"
 	"fmt"
 	"strings"
@@ -267,5 +268,97 @@ func TestSignAndVerifyMinimalPDFHeaderFallback(t *testing.T) {
 	tampered[15] ^= 0x01
 	if _, err := VerifyPDFSignature(tampered, pubPEM); err == nil {
 		t.Fatal("Tampering pada PDF minimal harus terdeteksi")
+	}
+}
+
+func TestValidatePDFBytes_LeadingBytesAndEncrypted(t *testing.T) {
+	// Leading whitespace / BOM sebelum %PDF- (sesuai ISO 32000 1024-byte header window)
+	withLeading := append([]byte("\xEF\xBB\xBF\n  "), buildSampleValidPDF("Leading BOM")...)
+	if err := ValidatePDFBytes("bom.pdf", withLeading); err != nil {
+		t.Fatalf("PDF dengan leading bytes dalam 1024 byte pertama harus valid: %v", err)
+	}
+
+	// PDF dengan /Encrypt di trailer harus ditolak dengan pesan informatif
+	encryptedPDF := []byte("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Size 2 /Root 1 0 R /Encrypt 2 0 R >>\nstartxref\n9\n%%EOF\n")
+	if err := ValidatePDFBytes("locked.pdf", encryptedPDF); err == nil || !strings.Contains(err.Error(), "/Encrypt") {
+		t.Fatalf("expected error /Encrypt untuk PDF terproteksi password, got: %v", err)
+	}
+}
+
+func TestSignAndVerifyCompressedObjStmPDF(t *testing.T) {
+	pubPEM, privPEM, err := GenerateRSAKeyPair()
+	if err != nil {
+		t.Fatalf("Keygen gagal: %v", err)
+	}
+
+	// Simulasi PDF 1.5+ (Chrome/Word/Google Docs) di mana /Root (1), /Pages (2), dan /Page (3)
+	// berada di dalam Compressed Object Stream (/Type /ObjStm, /FlateDecode) objek 4.
+	obj1 := "<< /Type /Catalog /Pages 2 0 R >>"
+	obj2 := "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"
+	obj3 := "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>"
+
+	var bodyBuf bytes.Buffer
+	off1 := bodyBuf.Len()
+	bodyBuf.WriteString(obj1 + " ")
+	off2 := bodyBuf.Len()
+	bodyBuf.WriteString(obj2 + " ")
+	off3 := bodyBuf.Len()
+	bodyBuf.WriteString(obj3)
+
+	headerStr := fmt.Sprintf("1 %d 2 %d 3 %d ", off1, off2, off3)
+	var rawObjStm bytes.Buffer
+	rawObjStm.WriteString(headerStr)
+	rawObjStm.Write(bodyBuf.Bytes())
+
+	var compressed bytes.Buffer
+	zw := zlib.NewWriter(&compressed)
+	_, _ = zw.Write(rawObjStm.Bytes())
+	_ = zw.Close()
+
+	var pdf bytes.Buffer
+	pdf.WriteString("%PDF-1.5\n")
+
+	objStmOff := pdf.Len()
+	pdf.WriteString(fmt.Sprintf(
+		"4 0 obj\n<< /Type /ObjStm /N 3 /First %d /Filter /FlateDecode /Length %d >>\nstream\n",
+		len(headerStr),
+		compressed.Len(),
+	))
+	pdf.Write(compressed.Bytes())
+	pdf.WriteString("\nendstream\nendobj\n")
+
+	xrefOff := pdf.Len()
+	var xrefStream bytes.Buffer
+	// obj 4 (type 1), obj 5 (type 1)
+	xrefStream.WriteByte(1)
+	_ = binary.Write(&xrefStream, binary.BigEndian, uint32(objStmOff))
+	_ = binary.Write(&xrefStream, binary.BigEndian, uint16(0))
+	xrefStream.WriteByte(1)
+	_ = binary.Write(&xrefStream, binary.BigEndian, uint32(xrefOff))
+	_ = binary.Write(&xrefStream, binary.BigEndian, uint16(0))
+
+	pdf.WriteString(fmt.Sprintf(
+		"5 0 obj\n<< /Type /XRef /Size 6 /Root 1 0 R /W [1 4 2] /Index [4 2] /Length %d >>\nstream\n",
+		xrefStream.Len(),
+	))
+	pdf.Write(xrefStream.Bytes())
+	pdf.WriteString(fmt.Sprintf("\nendstream\nendobj\nstartxref\n%d\n%%%%EOF\n", xrefOff))
+
+	signedPDF, _, err := SignPDF(pdf.Bytes(), privPEM, "eve@its.ac.id", "ObjStm Test")
+	if err != nil {
+		t.Fatalf("SignPDF pada PDF /ObjStm gagal: %v", err)
+	}
+
+	incUpdate := string(signedPDF[pdf.Len():])
+	if !strings.Contains(incUpdate, "/AcroForm") || !strings.Contains(incUpdate, "/SigFlags 3") {
+		t.Fatal("Catalog dari /ObjStm harus diperbarui dengan /AcroForm dan /SigFlags 3")
+	}
+	if !strings.Contains(incUpdate, "/AP << /N") || !strings.Contains(incUpdate, "/Annots") {
+		t.Fatal("Visual signature stamp (/AP /N) dan /Annots halaman 1 harus ditambahkan")
+	}
+
+	info, err := VerifyPDFSignature(signedPDF, pubPEM)
+	if err != nil || !info.Valid || info.Signer != "eve@its.ac.id" {
+		t.Fatalf("VerifyPDFSignature pada PDF /ObjStm gagal: %v (%+v)", err, info)
 	}
 }

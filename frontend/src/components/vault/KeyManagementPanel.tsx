@@ -10,7 +10,11 @@ interface KeyStatusResponse {
   public_key: string;
 }
 
-export default function KeyManagementPanel() {
+interface KeyManagementPanelProps {
+  refreshTrigger?: number;
+}
+
+export default function KeyManagementPanel({ refreshTrigger = 0 }: KeyManagementPanelProps) {
   const [hasKey, setHasKey] = useState(false);
   const [userId, setUserId] = useState<number | null>(null);
   const [publicKey, setPublicKey] = useState('');
@@ -36,7 +40,7 @@ export default function KeyManagementPanel() {
 
   useEffect(() => {
     loadKeyStatus();
-  }, []);
+  }, [refreshTrigger]);
 
   const handleGenerate = async () => {
     setGenerating(true);

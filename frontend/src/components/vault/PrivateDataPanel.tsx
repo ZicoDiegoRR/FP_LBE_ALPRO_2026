@@ -36,7 +36,11 @@ interface VerifyBadgeState {
   signer?: string;
 }
 
-export default function PrivateDataPanel() {
+interface PrivateDataPanelProps {
+  onKeyGenerated?: () => void;
+}
+
+export default function PrivateDataPanel({ onKeyGenerated }: PrivateDataPanelProps) {
   const [files, setFiles] = useState<VaultFileItem[]>([]);
   const [mode, setMode] = useState<'FILE' | 'TEXT'>('FILE');
   const [fileDataType, setFileDataType] = useState<'DOCUMENT' | 'IMAGE'>('DOCUMENT');
@@ -140,8 +144,12 @@ export default function PrivateDataPanel() {
     setLoading(true);
     setMsg(null);
     try {
-      await apiRequest(`/vault/files/${fileId}/sign`, { method: 'POST' });
-      setMsg({ type: 'success', text: 'PDF berhasil ditandatangani dengan embedded digital signature!' });
+      const res: any = await apiRequest(`/vault/files/${fileId}/sign`, { method: 'POST' });
+      if (res?.key_auto_generated) {
+        onKeyGenerated?.();
+      }
+      const keyNote = res?.key_auto_generated ? ' (Pasangan kunci RSA-2048 otomatis dibuatkan).' : '';
+      setMsg({ type: 'success', text: `PDF berhasil ditandatangani oleh ${res?.signer || 'Anda'} dengan embedded digital signature!${keyNote}` });
       await loadFiles();
     } catch (err: any) {
       setMsg({ type: 'error', text: err.message });

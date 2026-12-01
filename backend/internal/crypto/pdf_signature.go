@@ -2,6 +2,7 @@ package crypto
 
 import (
 	"bytes"
+	"compress/zlib"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -14,6 +15,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"path/filepath"
 	"regexp"
@@ -91,13 +93,28 @@ type cmsAttribute struct {
 	Values asn1.RawValue `asn1:"set"`
 }
 
-// ValidatePDFBytes memvalidasi bahwa berkas merupakan dokumen PDF yang sah (.pdf dan header %PDF-).
+// ValidatePDFBytes memvalidasi bahwa berkas merupakan dokumen PDF yang sah (.pdf, header %PDF- dalam 1024 byte pertama ISO 32000, dan tidak terenkripsi password).
 func ValidatePDFBytes(filename string, data []byte) error {
 	if filename != "" && !strings.EqualFold(filepath.Ext(strings.TrimSpace(filename)), ".pdf") {
 		return errors.New("format berkas tidak valid: hanya file berekstensi .pdf yang dapat ditandatangani")
 	}
-	if len(data) < 8 || !bytes.HasPrefix(data, []byte("%PDF-")) {
-		return errors.New("isi berkas bukan dokumen PDF yang valid (header %PDF- tidak ditemukan)")
+	if len(data) < 8 {
+		return errors.New("isi berkas bukan dokumen PDF yang valid (ukuran terlalu kecil)")
+	}
+	searchLimit := len(data)
+	if searchLimit > 1024 {
+		searchLimit = 1024
+	}
+	if bytes.Index(data[:searchLimit], []byte("%PDF-")) < 0 {
+		return errors.New("isi berkas bukan dokumen PDF yang valid (header %PDF- tidak ditemukan dalam 1024 byte pertama)")
+	}
+	if (func() bool {
+		if trailerInfo, ok := parsePDFTrailer(data); ok && trailerInfo.IsEncrypted {
+			return true
+		}
+		return regexp.MustCompile(`/Encrypt\s*(?:\d+\s+\d+\s+R|<<)`).Match(data)
+	})() {
+		return errors.New("dokumen PDF terenkripsi/terproteksi password (/Encrypt) tidak dapat ditandatangani")
 	}
 	return nil
 }
@@ -629,6 +646,7 @@ type pdfTrailerInfo struct {
 	InfoRef       string
 	IDRaw         string
 	IsXRefStream  bool
+	IsEncrypted   bool
 }
 
 type pdfExtractedSignature struct {
@@ -674,7 +692,7 @@ func buildPDFIncrementalUpdate(pdfBytes []byte, signerName, reason string, signi
 
 	sigFieldObjNum := trailerInfo.Size
 	sigObjNum := trailerInfo.Size + 1
-	newSize := trailerInfo.Size + 2
+	nextObjNum := trailerInfo.Size + 2
 
 	type xrefEntry struct {
 		objNum int
@@ -682,9 +700,15 @@ func buildPDFIncrementalUpdate(pdfBytes []byte, signerName, reason string, signi
 	}
 	var entries []xrefEntry
 
+	var rootDict string
+	var hasPage1 bool
+	var page1Num, page1Gen int
+	var page1Dict string
+
 	// 1. Perbarui Catalog (/Root) atau AcroForm agar menunjuk ke field tanda tangan baru
 	if rootNum, rootGen, ok := parsePDFRef(trailerInfo.RootRef); ok {
-		if rootDict, found := findPDFObjectDict(pdfBytes, rootNum, rootGen); found {
+		if rd, found := findPDFObjectDict(pdfBytes, rootNum, rootGen); found {
+			rootDict = rd
 			updatedCatalog, extraObjNum, extraObjBody := injectAcroFormField(pdfBytes, rootDict, sigFieldObjNum)
 			if extraObjNum > 0 && extraObjBody != "" {
 				off := len(out)
@@ -695,19 +719,58 @@ func buildPDFIncrementalUpdate(pdfBytes []byte, signerName, reason string, signi
 				entries = append(entries, xrefEntry{objNum: rootNum, offset: off})
 				out = append(out, []byte(fmt.Sprintf("%d %d obj\n%s\nendobj\n", rootNum, rootGen, updatedCatalog))...)
 			}
+			page1Num, page1Gen, page1Dict, hasPage1 = findFirstPageRef(pdfBytes, rootDict)
 		}
 	}
 
-	// 2. Tulis objek Signature Widget / AcroForm Field
+	// 2. Bangun Visual Appearance Stream (/AP /N) & perbarui Page 1 /Annots jika halaman pertama ditemukan
+	var apObjNum int
+	if hasPage1 {
+		apObjNum = nextObjNum
+		nextObjNum++
+
+		stampStream := buildSignatureAppearanceStream(signerName, reason, signingTime)
+		apOffset := len(out)
+		entries = append(entries, xrefEntry{objNum: apObjNum, offset: apOffset})
+		apObjBody := fmt.Sprintf(
+			"%d 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 220 54] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Length %d >>\nstream\n%s\nendstream\nendobj\n",
+			apObjNum,
+			len(stampStream),
+			stampStream,
+		)
+		out = append(out, []byte(apObjBody)...)
+
+		updatedPage1 := injectPageAnnot(page1Dict, sigFieldObjNum)
+		p1Offset := len(out)
+		entries = append(entries, xrefEntry{objNum: page1Num, offset: p1Offset})
+		out = append(out, []byte(fmt.Sprintf("%d %d obj\n%s\nendobj\n", page1Num, page1Gen, updatedPage1))...)
+	}
+
+	newSize := nextObjNum
+
+	// 3. Tulis objek Signature Widget / AcroForm Field
 	fieldName := fmt.Sprintf("PMOSig_%d", sigObjNum)
 	sigFieldOffset := len(out)
 	entries = append(entries, xrefEntry{objNum: sigFieldObjNum, offset: sigFieldOffset})
-	sigFieldBody := fmt.Sprintf(
-		"%d 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Sig /F 132 /Rect [0 0 0 0] /T (%s) /V %d 0 R >>\nendobj\n",
-		sigFieldObjNum,
-		escapePDFString(fieldName),
-		sigObjNum,
-	)
+	var sigFieldBody string
+	if hasPage1 {
+		sigFieldBody = fmt.Sprintf(
+			"%d 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Sig /F 132 /Rect [355 24 575 78] /P %d %d R /AP << /N %d 0 R >> /T (%s) /V %d 0 R >>\nendobj\n",
+			sigFieldObjNum,
+			page1Num,
+			page1Gen,
+			apObjNum,
+			escapePDFString(fieldName),
+			sigObjNum,
+		)
+	} else {
+		sigFieldBody = fmt.Sprintf(
+			"%d 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Sig /F 132 /Rect [0 0 0 0] /T (%s) /V %d 0 R >>\nendobj\n",
+			sigFieldObjNum,
+			escapePDFString(fieldName),
+			sigObjNum,
+		)
+	}
 	out = append(out, []byte(sigFieldBody)...)
 
 	// 3. Tulis objek Signature Dictionary (/Type /Sig)
@@ -861,6 +924,7 @@ func parsePDFTrailer(pdfBytes []byte) (pdfTrailerInfo, bool) {
 	if m := idRe.FindStringSubmatch(dictStr); len(m) == 2 {
 		info.IDRaw = m[1]
 	}
+	info.IsEncrypted = strings.Contains(dictStr, "/Encrypt")
 
 	if info.Size <= 0 || info.RootRef == "" {
 		return info, false
@@ -884,12 +948,179 @@ func parsePDFRef(ref string) (int, int, bool) {
 func findPDFObjectDict(pdfBytes []byte, objNum, gen int) (string, bool) {
 	pat := regexp.MustCompile(fmt.Sprintf(`(?:^|[\r\n])\s*%d\s+%d\s+obj\b`, objNum, gen))
 	locs := pat.FindAllIndex(pdfBytes, -1)
-	if len(locs) == 0 {
-		return "", false
+	if len(locs) > 0 {
+		// Gunakan kemunculan objek terakhir (mendukung incremental update sebelumnya)
+		start := locs[len(locs)-1][1]
+		if dict, ok := extractFirstDict(pdfBytes[start:]); ok {
+			return dict, true
+		}
 	}
-	// Gunakan kemunculan objek terakhir (mendukung incremental update sebelumnya)
-	start := locs[len(locs)-1][1]
-	return extractFirstDict(pdfBytes[start:])
+	if gen == 0 {
+		return findObjectInObjStm(pdfBytes, objNum)
+	}
+	return "", false
+}
+
+// findObjectInObjStm mengekstrak objek dari Compressed Object Stream (/Type /ObjStm) PDF 1.5+.
+func findObjectInObjStm(pdfBytes []byte, targetObjNum int) (string, bool) {
+	objRe := regexp.MustCompile(`(?:^|[\r\n])\s*\d+\s+0\s+obj\b`)
+	locs := objRe.FindAllIndex(pdfBytes, -1)
+	nRe := regexp.MustCompile(`/N\s+(\d+)`)
+	firstRe := regexp.MustCompile(`/First\s+(\d+)`)
+	lenRe := regexp.MustCompile(`/Length\s+(\d+)`)
+
+	for _, loc := range locs {
+		afterObj := pdfBytes[loc[1]:]
+		dictStr, ok := extractFirstDict(afterObj)
+		if !ok || !regexp.MustCompile(`/Type\s*/ObjStm\b`).MatchString(dictStr) {
+			continue
+		}
+		nMatch := nRe.FindStringSubmatch(dictStr)
+		firstMatch := firstRe.FindStringSubmatch(dictStr)
+		if len(nMatch) != 2 || len(firstMatch) != 2 {
+			continue
+		}
+		nCount, _ := strconv.Atoi(nMatch[1])
+		firstOff, _ := strconv.Atoi(firstMatch[1])
+		if nCount <= 0 || firstOff <= 0 {
+			continue
+		}
+
+		dictEnd := bytes.Index(afterObj, []byte(dictStr))
+		if dictEnd < 0 {
+			continue
+		}
+		rest := afterObj[dictEnd+len(dictStr):]
+		stmIdx := bytes.Index(rest, []byte("stream"))
+		if stmIdx < 0 {
+			continue
+		}
+		stmStart := stmIdx + len("stream")
+		if stmStart < len(rest) && rest[stmStart] == '\r' {
+			stmStart++
+		}
+		if stmStart < len(rest) && rest[stmStart] == '\n' {
+			stmStart++
+		}
+
+		var rawStream []byte
+		if lenMatch := lenRe.FindStringSubmatch(dictStr); len(lenMatch) == 2 {
+			sLen, _ := strconv.Atoi(lenMatch[1])
+			if sLen > 0 && stmStart+sLen <= len(rest) {
+				rawStream = rest[stmStart : stmStart+sLen]
+			}
+		}
+		if rawStream == nil {
+			endIdx := bytes.Index(rest[stmStart:], []byte("endstream"))
+			if endIdx < 0 {
+				continue
+			}
+			rawStream = bytes.TrimRight(rest[stmStart:stmStart+endIdx], "\r\n")
+		}
+
+		decoded := rawStream
+		if strings.Contains(dictStr, "/FlateDecode") {
+			zr, err := zlib.NewReader(bytes.NewReader(rawStream))
+			if err != nil {
+				continue
+			}
+			decompressed, err := io.ReadAll(zr)
+			_ = zr.Close()
+			if err != nil {
+				continue
+			}
+			decoded = decompressed
+		}
+
+		if firstOff >= len(decoded) {
+			continue
+		}
+		headerFields := strings.Fields(string(decoded[:firstOff]))
+		for i := 0; i+1 < len(headerFields) && i/2 < nCount; i += 2 {
+			oNum, err1 := strconv.Atoi(headerFields[i])
+			oOff, err2 := strconv.Atoi(headerFields[i+1])
+			if err1 != nil || err2 != nil {
+				continue
+			}
+			if oNum == targetObjNum {
+				absOff := firstOff + oOff
+				if absOff < len(decoded) {
+					return extractFirstDict(decoded[absOff:])
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+func findFirstPageRef(pdfBytes []byte, rootDict string) (int, int, string, bool) {
+	pagesRe := regexp.MustCompile(`/Pages\s+(\d+)\s+(\d+)\s+R\b`)
+	m := pagesRe.FindStringSubmatch(rootDict)
+	if len(m) != 3 {
+		return 0, 0, "", false
+	}
+	curNum, _ := strconv.Atoi(m[1])
+	curGen, _ := strconv.Atoi(m[2])
+	kidsRe := regexp.MustCompile(`/Kids\s*\[([^\]]+)\]`)
+	refRe := regexp.MustCompile(`(\d+)\s+(\d+)\s+R`)
+
+	for depth := 0; depth < 8; depth++ {
+		dict, ok := findPDFObjectDict(pdfBytes, curNum, curGen)
+		if !ok {
+			return 0, 0, "", false
+		}
+		if regexp.MustCompile(`/Type\s*/Page\b`).MatchString(dict) && !regexp.MustCompile(`/Type\s*/Pages\b`).MatchString(dict) {
+			return curNum, curGen, dict, true
+		}
+		km := kidsRe.FindStringSubmatch(dict)
+		if len(km) != 2 {
+			return 0, 0, "", false
+		}
+		rm := refRe.FindStringSubmatch(km[1])
+		if len(rm) != 3 {
+			return 0, 0, "", false
+		}
+		curNum, _ = strconv.Atoi(rm[1])
+		curGen, _ = strconv.Atoi(rm[2])
+	}
+	return 0, 0, "", false
+}
+
+func injectPageAnnot(pageDict string, sigFieldObjNum int) string {
+	newRef := fmt.Sprintf("%d 0 R", sigFieldObjNum)
+	annotsRe := regexp.MustCompile(`/Annots\s*\[([^\]]*)\]`)
+	if annotsRe.MatchString(pageDict) {
+		return annotsRe.ReplaceAllStringFunc(pageDict, func(match string) string {
+			inner := strings.TrimSuffix(strings.TrimSpace(match), "]")
+			return fmt.Sprintf("%s %s]", inner, newRef)
+		})
+	}
+	lastClose := strings.LastIndex(pageDict, ">>")
+	if lastClose < 0 {
+		return pageDict
+	}
+	return fmt.Sprintf("%s /Annots [%s] >>", strings.TrimSpace(pageDict[:lastClose]), newRef)
+}
+
+func buildSignatureAppearanceStream(signerName, reason string, signingTime time.Time) string {
+	line1 := "Digitally Signed by " + escapePDFString(signerName)
+	if len(line1) > 36 {
+		line1 = line1[:36] + "..."
+	}
+	line2 := "Date: " + signingTime.UTC().Format("2006-01-02 15:04 UTC")
+	line3 := "PMO Vault (RSA-SHA256)"
+	if strings.TrimSpace(reason) != "" {
+		line3 = escapePDFString(reason)
+		if len(line3) > 36 {
+			line3 = line3[:36] + "..."
+		}
+	}
+	return fmt.Sprintf(
+		"q\n0.95 0.98 0.96 rg\n0 0 220 54 re f\n0.06 0.46 0.30 RG\n1.2 w\n1 1 218 52 re S\nBT\n/F1 7.5 Tf\n0.04 0.35 0.22 rg\n8 39 Td\n(%s) Tj\n0 -12 Td\n(%s) Tj\n0 -12 Td\n(%s) Tj\nET\nQ",
+		line1,
+		line2,
+		line3,
+	)
 }
 
 func extractFirstDict(data []byte) (string, bool) {
